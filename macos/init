@@ -1,0 +1,38 @@
+#!/bin/sh
+export PATH=/bin
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+busybox mount -t devtmpfs devtmpfs /dev
+finish() {
+    busybox tail -30 /run/rt.log 2>/dev/null
+    busybox poweroff -f
+}
+fail() { echo "ERROR $*"; finish; }
+profile=phone
+case "$(busybox cat /proc/cmdline)" in *profile=desktop*) profile=desktop;; esac
+echo "Droidmony / $profile"
+case "$(busybox cat /proc/cmdline)" in
+  *container=1*)
+    for m in virtio_mmio virtio_blk crc32c_generic crc16 mbcache jbd2 ext4; do
+        busybox insmod /$m.ko || fail "$m"
+    done
+    busybox sleep .3
+    busybox mount -t ext4 /dev/vda /root || fail "Expected a raw ext4 root image"
+    echo "Mounted guest image (temporary writes)"
+    ;;
+esac
+/msh -d /root &
+busybox sleep .3
+busybox grep -q 'msh: ready' /run/rt.log || fail "Runtime helper did not start"
+if [ -x /root/system/bin/init ]; then
+    echo 'Starting HarmonyOS init (experimental serial mode)'
+    /msh 1/root /system/bin/init /bin/init --second-stage 0
+    echo "init exited with status $?"
+elif [ -x /root/bin/busybox ]; then
+    /msh /root /bin/busybox busybox uname -a || fail "ARM64 test"
+    /msh /root /bin/busybox busybox id || fail "Identity test"
+    echo "Runtime check passed"
+else
+    fail 'Missing /system/bin/init'
+fi
+finish

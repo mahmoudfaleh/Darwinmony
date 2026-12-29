@@ -1,0 +1,34 @@
+diff --git a/app/src/scrcpy.c b/app/src/scrcpy.c
+index 0967e5d..f8585e0 100644
+--- a/app/src/scrcpy.c
++++ b/app/src/scrcpy.c
+@@ -119,2 +119,4 @@ sdl_configure_ctrl_c_windows(void) {
+
++#include <poll.h>
++#include <unistd.h>
+ static enum scrcpy_exit_code
+@@ -122,3 +124,23 @@ event_loop(struct scrcpy *s, bool has_screen) {
+     SDL_Event event;
+-    while (SDL_WaitEvent(&event)) {
++    for (;;) {
++        struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
++        if (poll(&input, 1, 0) > 0) {
++            char command;
++            if (read(STDIN_FILENO, &command, 1) != 1 || command == 'q') {
++                return SCRCPY_EXIT_SUCCESS;
++            }
++            if (has_screen && s->screen.window_shown) {
++                if (command == 'f') {
++                    sc_screen_toggle_fullscreen(&s->screen);
++                    SDL_RaiseWindow(s->screen.window);
++                } else if (command == 'r') {
++                    sc_mouse_capture_set_active(&s->screen.mc, false);
++                } else if (command == 'w') {
++                    SDL_RaiseWindow(s->screen.window);
++                }
++            }
++        }
++        if (!SDL_WaitEventTimeout(&event, 80)) {
++            continue;
++        }
+         switch (event.type) {
