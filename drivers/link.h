@@ -39,8 +39,14 @@ static bool up(){ if(X.s>=0)return true; Xl.lock(); if(X.s<0)X.s=d_connect(); Xl
 static bool nb_from(const BufferHandle*h,NB*n){ struct stat st; if(!h||h->fd<0||fstat(h->fd,&st))return false; *n=NB{1,(u64)st.st_ino,(u64)h->size,(u32)h->width,(u32)h->height,(u32)h->stride,(u32)h->format,h->usage}; return true; }
 // ---- fences ----
 struct KtCreate { u64 seqno; u32 id,pad; }; struct KtVal { u64 seqno; u32 tl,pad; }; struct KtSignal { u64 p; u32 count,size; }; struct KtGet { u64 seqno; u32 tl; int fd; };
+#ifdef LOCAL_MAC
+// CPU buffers are submitted synchronously on the Linux virtio display.
+static bool fences(){ return true; }
+static int seq_fd(u64){ return -1; }
+#else
 static bool fences(){ if(X.tl)return true; Xl.lock(); if(!X.tl){ if(X.kgsl<0)X.kgsl=open("/dev/kgsl-3d0",O_RDWR|O_CLOEXEC); KtCreate c={0,0,0}; if(X.kgsl>=0&&!ioctl(X.kgsl,_IOWR(9,0x58,KtCreate),&c))X.tl=c.id; if(!X.tl&&X.kgsl<0&&kb_start(X.mali))X.tl=~0u; } Xl.unlock(); return X.tl; }
 static int seq_fd(u64 seq){ if(__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)>=seq||!fences())return -1; if(X.mali.fd>=0){ Xl.lock(); int f=kb_fence(X.mali,seq); Xl.unlock(); return f; } KtGet g={seq,X.tl,-1}; if(ioctl(X.kgsl,_IOWR(9,0x5C,KtGet),&g))return -1; return g.fd; }
+#endif
 static void seq_done(u64 seq){ Xl.lock(); bool on=seq>X.done; if(on)__atomic_store_n(&X.done,seq,__ATOMIC_RELEASE); if(on&&X.mali.fd>=0)kb_done(X.mali,seq); Xl.unlock(); if(on&&X.kgsl>=0&&X.tl){ KtVal v={seq,X.tl,0}; KtSignal s={(u64)&v,1,sizeof v}; ioctl(X.kgsl,_IOW(9,0x5B,KtSignal),&s); } }
 // ---- buffers ----
 struct HeapAlloc { u64 len; u32 fd,fd_flags; u64 heap_flags; };

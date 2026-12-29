@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 src="$PWD"
 W="${DROIDMONY_WORK:-$src/../build/mac}"
-A="${DROIDMONY_APP:-$src/../build/Droidmony.app}/Contents"
+A="${DROIDMONY_APP:-$src/../build/Darwinmony.app}/Contents"
 R="$A/Resources"
 mkdir -p "$W" "$A/MacOS" "$R"
 cp Info.plist "$A/"
@@ -25,6 +25,8 @@ tar xOf busy.apk bin/busybox.static >ram/bin/busybox
 ln -sf busybox ram/bin/sh
 cp ram/bin/busybox ram/root/bin/
 unzip -p droidmony-0.2.0.apk lib/arm64-v8a/libmsh.so >ram/msh
+. "$src/guest.sh"
+. "$src/vulkan.sh"
 cp "$src/init" ram/
 chmod +x ram/{init,msh,bin/busybox,root/bin/busybox}
 (cd ram && find . | cpio -o -H newc >"$R/initrd")
@@ -44,6 +46,6 @@ cp "$src/../LICENSE" "$R/"
 cp "$src/../THIRD_PARTY.md" "$R/"
 cd "$src"
 python3 icon.py "$W"
-cp "$W/Droidmony.icns" "$R/"
-swiftc -parse-as-library Droidmony.swift Machines.swift -o "$A/MacOS/Droidmony"
+cp "$W/Darwinmony.icns" "$R/"
+swiftc -parse-as-library Droidmony.swift Machines.swift -o "$A/MacOS/Darwinmony"
 codesign -fs - --deep "$A/.."

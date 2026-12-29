@@ -1,0 +1,75 @@
+"""Boot a disposable overlay, sample QEMU's scanout and report actual init milestones."""
+from pathlib import Path
+import argparse, json, os, socket, subprocess, tempfile, time
+p = argparse.ArgumentParser()
+p.add_argument('profile', choices=['desktop','phone'])
+p.add_argument('--seconds',type=int,default=180)
+p.add_argument('--ram',type=int,default=6)
+p.add_argument('--base',type=Path)
+p.add_argument('--output',type=Path,required=True)
+p.add_argument('--app',type=Path,default=Path('/Applications/Darwinmony.app'))
+p.add_argument('--diagnostic',action='store_true')
+args=p.parse_args()
+desktop=args.profile=='desktop'
+name='MateBook-105' if desktop else 'Pura-107'
+base=args.base or Path('/Volumes/Files/Droidmony/Images')/(name+'.qcow2')
+assert base.is_file(),base
+out=args.output.resolve()
+out.mkdir(exist_ok=True,parents=True)
+r=args.app/'Contents/Resources'
+log=out/'serial.log'
+disk=out/'test.qcow2'
+if not disk.exists():
+    subprocess.run(['qemu-img','create','-f','qcow2','-b',str(base.resolve()),'-F','raw' if base.suffix=='.raw' else 'qcow2',disk,'32G'],check=True)
+w,h=(1600,1000) if desktop else (720,1440)
+with tempfile.TemporaryDirectory(dir='/tmp') as temp, log.open('wb') as stream:
+    monitor=temp+'/qmp'
+    params='console=ttyAMA0 quiet panic=1 container=1 grow=1 profile='+args.profile
+    if args.diagnostic: params+=' diagnostic=1'
+    cmd=['qemu-system-aarch64','-machine','virt','-accel','hvf','-cpu','host',
+         '-global','virtio-mmio.force-legacy=false','-m',str(args.ram)+'G','-smp','4',
+         '-kernel',r/'linux','-initrd',r/'initrd','-append',params,
+         '-display','none','-device',f'virtio-gpu-device,xres={w},yres={h}',
+         '-device','virtio-keyboard-device','-device','virtio-mouse-device',
+         '-drive','file='+str(disk)+',format=qcow2,if=none,id=root',
+         '-device','virtio-blk-device,drive=root','-serial','stdio','-monitor','none',
+         '-qmp','unix:'+monitor+',server=on,wait=off','-no-reboot','-nic','none']
+    proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=stream,stderr=subprocess.STDOUT)
+    try:
+        start=time.monotonic()
+        while not Path(monitor).exists() and proc.poll() is None and time.monotonic()-start<15: time.sleep(.1)
+        conn=socket.socket(socket.AF_UNIX)
+        conn.settimeout(20)
+        conn.connect(monitor)
+        f=conn.makefile('rwb',buffering=0)
+        def request(method,**arguments):
+            f.write(json.dumps(dict(execute=method,arguments=arguments)).encode()+b'\n')
+            while True:
+                response=json.loads(f.readline())
+                if 'return' in response:return response['return']
+                if 'error' in response:raise RuntimeError(response)
+        request('qmp_capabilities')
+        print('RAM',request('query-memory-size-summary'),flush=True)
+        next_frame=8
+        while proc.poll() is None:
+            age=time.monotonic()-start
+            if age>=next_frame or age>=args.seconds:
+                frame=out/'display.ppm'
+                request('screendump',filename=str(frame))
+                data=frame.read_bytes().split(b'\n',3)[-1]
+                print(round(age),'seconds, sampled colors',len(set(data[::1203])),flush=True)
+                next_frame=age+30
+            if age>=args.seconds: break
+            time.sleep(1)
+    finally:
+        if proc.poll() is None:
+            proc.stdin.write(b'shutdown\n')
+            proc.stdin.flush()
+            try: proc.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                proc.wait(timeout=10)
+text=log.read_text(errors='replace')
+for marker in ('Starting HarmonyOS init','Display listening','Display connected','First display submission','All boot events are fired'):
+    print(marker,marker in text)
+print('Ready signals:',[s for s in text.splitlines() if 'Handle set param' in s and ('lockscreen.ready' in s or 'launcher.ready' in s)][:3])

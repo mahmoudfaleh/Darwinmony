@@ -4,21 +4,25 @@ cd "$(dirname "$0")"
 W="${DROIDMONY_WORK:-$PWD/../build/mac}"
 swiftc Machines.swift MachineTests.swift -o "$W/MachineTests"
 "$W/MachineTests"
-cd "${DROIDMONY_APP:-$PWD/../build/Droidmony.app}/Contents"
+cd "${DROIDMONY_APP:-$PWD/../build/Darwinmony.app}/Contents"
 codesign --verify --deep --strict ..
 MacOS/Viewer --version
 check_profile() {
   local profile="$1"
   shift
   args=(-machine virt -cpu host -accel hvf -smp 2 -m 512 -kernel Resources/linux -initrd Resources/initrd -display none -serial stdio -monitor none -no-reboot -nic none)
-  extra=""
+  local mode=xres=720,yres=1440
+  if [[ $profile == desktop ]]; then mode=xres=1600,yres=1000; fi
+  args+=(-global virtio-mmio.force-legacy=false -device "virtio-gpu-device,$mode" -device virtio-keyboard-device -device virtio-mouse-device)
+  extra=" graphics=1"
   if [[ -n "${1:-}" ]]; then
     args+=(-drive "file=$1,format=raw,if=none,id=root,snapshot=on" -device virtio-blk-device,drive=root)
-    extra=" container=1"
+    extra+=" container=1"
   fi
   result=$(qemu-system-aarch64 "${args[@]}" -append "console=ttyAMA0 quiet panic=1 profile=$profile$extra")
   echo "$result"
   grep -q "Droidmony / $profile" <<<"$result"
+  grep -q 'Framebuffer readback passed' <<<"$result"
   grep -q 'Runtime check passed' <<<"$result"
   grep -q 'msh: ready' <<<"$result"
 }

@@ -5,29 +5,111 @@ busybox mount -t sysfs sysfs /sys
 busybox mount -t devtmpfs devtmpfs /dev
 finish() {
     busybox tail -30 /run/rt.log 2>/dev/null
+    busybox sync
     busybox poweroff -f
 }
 fail() { echo "ERROR $*"; finish; }
+cmd=$(busybox cat /proc/cmdline)
 profile=phone
-case "$(busybox cat /proc/cmdline)" in *profile=desktop*) profile=desktop;; esac
+case "$cmd" in *profile=desktop*) profile=desktop;; esac
 echo "Droidmony / $profile"
-case "$(busybox cat /proc/cmdline)" in
+busybox insmod /virtio_mmio.ko || fail virtio
+case "$cmd" in
+  *container=1*|*graphics=1*)
+    for m in $(busybox cat /modules); do busybox insmod /$m.ko || fail "$m"; done
+    busybox sleep .25
+    if [ -e /dev/fb0 ]; then
+        busybox cat /sys/class/graphics/fb0/virtual_size
+        case "$cmd" in *graphics=1*) /display test || fail "framebuffer test";; esac
+    fi
+    ;;
+esac
+case "$cmd" in
   *container=1*)
-    for m in virtio_mmio virtio_blk crc32c_generic crc16 mbcache jbd2 ext4; do
+    for m in virtio_blk crc32c_generic crc16 mbcache jbd2 ext4; do
         busybox insmod /$m.ko || fail "$m"
     done
     busybox sleep .3
-    busybox mount -t ext4 /dev/vda /root || fail "Expected a raw ext4 root image"
-    echo "Mounted guest image (temporary writes)"
+    busybox mount -t ext4 /dev/vda /root || fail "Expected an ext4 root image"
+    case "$cmd" in *grow=1*) resize2fs /dev/vda || fail "Cannot expand guest disk";; esac
+    busybox df -h /root
     ;;
 esac
 /msh -d /root &
 busybox sleep .3
 busybox grep -q 'msh: ready' /run/rt.log || fail "Runtime helper did not start"
+case "$cmd" in
+  *recoverytest=1*)
+    /msh /root /bin/sh sh -c 'echo HarmonyOS recovery shell running; /bin/uname -a'
+    echo "recovery result $?"
+    finish;;
+esac
 if [ -x /root/system/bin/init ]; then
-    echo 'Starting HarmonyOS init (experimental serial mode)'
+    for d in log mnt/sandbox mnt/data updater eng_system eng_chipset module_update dev/unix/socket dev/memcg dev/cpuset dev/cpuctl dev/__parameters__ dev/msh storage config cust data tmp sys; do
+        busybox mkdir -p "/root/$d"
+    done
+    busybox mount -t tmpfs tmpfs /root/dev/unix || fail sockets
+    busybox mkdir -p /root/dev/unix/socket
+    busybox mount -t tmpfs tmpfs /root/dev/__parameters__ || fail parameters
+    dpi=320
+    [ "$profile" = desktop ] && dpi=160
+    xml=/root/sys_prod/etc/window/resources/display_manager_config.xml
+    if [ -f "$xml" ]; then
+        busybox sed -i "s|<dpi>[0-9]*</dpi>|<dpi>$dpi</dpi>|" "$xml"
+    fi
+    for file in /root/system/etc/ld-musl-namespace-aarch64*.ini; do
+        [ -f "$file" ] || continue
+        busybox sed -i '/namespace\..*\.lib\.paths *=/ { /:\/mesa/!s|$|:/mesa|; }' "$file"
+    done
+    # Each overlay keeps a separate serial number across boots.
+    if [ ! -s /root/.serial ]; then
+        serial=$(busybox tr -d '-' </proc/sys/kernel/random/uuid | busybox cut -c1-12 | busybox tr a-f A-F)
+        echo "DRMY$serial" >/root/.serial
+    fi
+    serial=$(busybox cat /root/.serial)
+    model=HBN-AL80
+    [ "$profile" = desktop ] && model=HAD-W24
+    busybox mkdir -p /root/.fake/proc/dsmm
+    busybox touch /root/.fake/proc/dsmm/dsl
+    echo "ohos.boot.hardware=msh ohos.boot.mode=normal ohos.boot.reboot_reason=AP_S_COLDBOOT ohos.boot.root_package=true devmodel=$model certifiedModel=$model vendorcountry=hw/cn oemSn=$serial ohos.boot.msh_zone=UTC ohos.boot.sn=$serial quiet" >/root/.fake/proc/cmdline
+    echo UTC >/root/dev/msh/zone
+    echo 180 >/root/dev/msh/brightness
+    if [ -e /dev/fb0 ]; then
+        /display &
+        sh /input.sh && /input &
+    fi
+    busybox cp /composer.so /root/vendor/lib64/libdisplay_composer_vdi_impl.z.so
+    busybox cp /gralloc.so /root/vendor/lib64/passthrough/indirect/libdisplay_buffer_vdi_impl.z.so
+    busybox cp /vulkan.msh.so /root/vendor/lib64/passthrough/vulkan.msh.so
+    busybox cp /cancel.so /root/mesa/cancel.so
+    export LD_LIBRARY_PATH=/mesa LP_NUM_THREADS=3
+    busybox touch /run/kmsg
+    case "$cmd" in
+      *diagnostic=1*)
+        busybox tail -f /run/kmsg /run/rt.log &
+        (
+          while busybox sleep 60; do
+            busybox free -m
+            busybox ps | busybox grep -E 'render_service|composer|foundation|launcher|systemui|hilog|safwk'
+            /msh /root /system/bin/hilog hilog -x 2>&1 | busybox tail -120
+          done
+        ) &;;
+      *)
+        busybox tail -f /run/kmsg | busybox grep -E 'All boot events are fired|Handle set param.*(lockscreen|launcher).ready' &;;
+    esac
+    echo 'Starting HarmonyOS init'
+    (
+        while read -r line; do
+            if [ "$line" = "shutdown" ]; then
+                busybox sync
+                busybox mount -o remount,ro /root 2>/dev/null
+                busybox poweroff -f
+            fi
+        done
+    ) </dev/ttyAMA0 &
     /msh 1/root /system/bin/init /bin/init --second-stage 0
     echo "init exited with status $?"
+    busybox sleep 2
 elif [ -x /root/bin/busybox ]; then
     /msh /root /bin/busybox busybox uname -a || fail "ARM64 test"
     /msh /root /bin/busybox busybox id || fail "Identity test"

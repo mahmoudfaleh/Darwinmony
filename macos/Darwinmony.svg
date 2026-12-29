@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#67dfff"/><stop offset=".53" stop-color="#2099ff"/><stop offset="1" stop-color="#0063e6"/>
+    </linearGradient>
+    <linearGradient id="ice" x2=".32" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#bde3ff"/>
+    </linearGradient>
+    <linearGradient id="ink" x2=".3" y2="1">
+      <stop stop-color="#254d83"/><stop offset="1" stop-color="#091e49"/>
+    </linearGradient>
+    <clipPath id="mask"><rect x="88" y="88" width="848" height="848" rx="194"/></clipPath>
+  </defs>
+  <rect x="88" y="101" width="848" height="848" rx="194" fill="#142c50" opacity=".13"/>
+  <g clip-path="url(#mask)">
+    <path fill="url(#sea)" d="M88 88H936V936H88Z"/>
+    <path fill="url(#ice)" d="M555 88Q433 266 410 507Q407 539 439 539H550Q506 763 592 936H936V88Z"/>
+    <rect x="94" y="94" width="836" height="836" rx="189" stroke="white" stroke-opacity=".45" stroke-width="12" fill="none"/>
+    <path d="M282 316V411M701 316V411M246 604Q480 769 754 590" fill="none" stroke="#10284d" stroke-width="37" stroke-linecap="round"/>
+  </g>
+  <circle cx="785" cy="777" r="176" fill="#0b2347" opacity=".2"/>
+  <circle cx="785" cy="766" r="171" fill="url(#ink)" stroke="#f2faff" stroke-width="17"/>
+  <path d="M744 681Q726 671 726 696V836Q726 861 748 849L866 780Q889 766 866 753Z" fill="#fff"/>
+</svg>

@@ -1,0 +1,15 @@
+i2c-core
+fb
+backlight
+drm_panel_orientation_quirks
+drm
+drm_kms_helper
+fb_sys_fops
+sysimgblt
+sysfillrect
+syscopyarea
+drm_shmem_helper
+virtio_dma_buf
+virtio-gpu
+evdev
+virtio_input

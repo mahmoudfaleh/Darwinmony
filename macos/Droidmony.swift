@@ -5,15 +5,8 @@ extension Machine {
     var model: String { pc ? "MateBook Pro" : "Pura 70 Pro+" }
     var symbol: String { pc ? "desktopcomputer" : "iphone" }
     var version: String { pc ? "7.0.0.105 SP10" : "7.0.0.107 SP8" }
-    var bytes: Int64 { pc ? 11960779168 : 7050120690 }
-    var url: String {
-        let part = pc ? "b3/v3/1T3Rl5lJSrmu4ysms3HOZw" : "6e/v3/v8JuxUb2TBejup8P2vgrrQ"
-        return "https://update.dbankcdn.com/download/data/pub_13/HWHOTA_hota_900_9/\(part)/full/update_full_base.zip"
-    }
-    var zip: String { folder + "/update_full_base.zip" }
     var disk: String { folder + "/root.ext4" }
     var available: Bool { FileManager.default.fileExists(atPath: folder) }
-    var downloaded: Bool { size(zip) == bytes }
 }
 func size(_ path: String) -> Int64 {
     (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value ?? 0
@@ -37,16 +30,22 @@ let package = "moe.n4tsu.ash"
         serial = UserDefaults.standard.string(forKey:item.id+".serial") ?? ""
     }
     func start(_ full: Bool = false) {
-        if viewer { command(full ? "f" : "w") }
-        else if connected && idle { launch(full) }
-        else if idle { fullRequested = full; setup = true; scan() }
+        if viewer { command(full ? "f" : "w"); return }
+        guard idle else { return }
+        guard edition.ready else {
+            log = "Local system image unavailable. Check Files/Droidmony/Images/" + edition.baseName + ".qcow2 and the VM disk."
+            return
+        }
+        let args = edition.bootArguments(full:full) + [
+            "-kernel",bundle+"Resources/linux","-initrd",bundle+"Resources/initrd",
+            "-append","console=ttyAMA0 quiet panic=1 container=1 grow=1 profile="+edition.rawValue.lowercased()]
+        run("Local VM",bin+"qemu-system-aarch64",args)
     }
     @Published var devices = [String]()
     @Published var serial = ""
     @Published var busy = ""
     @Published var viewer = false
     @Published var log = ""
-    @Published var percent = 0.0
     @Published var settings = false
     @AppStorage("capture") var capture = true
     @AppStorage("audio") var audio = true
@@ -127,7 +126,10 @@ let package = "moe.n4tsu.ash"
     func stop() {
         guard let p = task else { return }
         stopped = true
-        if viewer {
+        if busy == "Local VM" {
+            try? input?.fileHandleForWriting.write(contentsOf:Data("shutdown\n".utf8))
+            DispatchQueue.main.asyncAfter(deadline:.now()+10) { if p.isRunning { p.terminate() } }
+        } else if viewer {
             command("q")
             DispatchQueue.main.asyncAfter(deadline:.now()+1) { if p.isRunning { p.terminate() } }
         } else if p.isRunning { p.terminate() }
@@ -145,7 +147,7 @@ let package = "moe.n4tsu.ash"
         run("Checking Droidmony",bin+"adb",target+["shell","pm","path",package]) { result in
             guard result.contains("package:") else { self.log = "Install Droidmony on Android first."; return }
             Self.reserved.insert(self.serial)
-            var args = ["--serial="+self.serial,"--window-title=Droidmony · "+e.name,
+            var args = ["--serial="+self.serial,"--window-title=Darwinmony · "+e.name,
                         "--start-app="+package,"--max-fps=\(self.fps)","--keyboard=uhid"]
             if e.pc && self.capture { args.append("--mouse=uhid") }
             if self.virtual { args.append(e.pc ? "--new-display=1920x1080/160" : "--new-display=1080x2220/400") }
@@ -165,39 +167,26 @@ let package = "moe.n4tsu.ash"
         }
         run(image ? "Guest console" : "Testing runtime",bin+"qemu-system-aarch64",args)
     }
-    func download() {
-        let e = edition
-        guard e.available, !FileManager.default.fileExists(atPath:e.zip) else {
-            log = "Check the drive and move any incomplete ZIP out of the edition folder first."; return
-        }
-        percent = 0
-        run("Downloading firmware","/usr/bin/curl",["-fLsS","--proto","=https","--retry","3","-C","-","-o",e.zip+".part",e.url]) { _ in
-            guard size(e.zip+".part") == e.bytes else { self.log = "Incomplete download. Resume to try again."; return }
-            do {
-                try FileManager.default.moveItem(atPath:e.zip+".part",toPath:e.zip)
-                self.log = "Saved to "+e.zip
-            } catch { self.log = error.localizedDescription }
-        }
-    }
+
 }
 
 @MainActor final class Machines: ObservableObject {
     let store = MachineStore()
     @Published var sessions: [Manager]
-    @Published var selected: Manager
+    @Published var selected: Manager?
     @Published var creating = false
     init() {
         let all = store.load().map { Manager($0) }
         sessions = all
-        selected = all[1]
+        selected = all.first
     }
     func reload() {
         for item in store.load() where !sessions.contains(where: { $0.edition.id == item.id }) {
             sessions.append(Manager(item))
         }
     }
-    func add(_ name: String, pc: Bool) throws {
-        let item = try store.create(name,pc:pc)
+    func add(_ name: String, pc: Bool, ram: Int, storage: Int) throws {
+        let item = try store.create(name,pc:pc,ram:ram,storage:storage)
         let next = Manager(item)
         sessions.append(next)
         creating = false
@@ -211,6 +200,8 @@ struct NewMachine: View {
     @State var name = ""
     @State var pc = true
     @State var errorText = ""
+    @State var ram = min(6,Machine.maxRAM)
+    @State var storage = 48
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
             Text("New Virtual Machine").font(.title2.bold())
@@ -220,13 +211,27 @@ struct NewMachine: View {
                 Text("Desktop").tag(true)
             }.pickerStyle(.segmented)
             Text(pc ? "MateBook Pro · HarmonyOS 7.0.0.105" : "Pura 70 Pro+ · HarmonyOS 7.0.0.107")
-            Text("Each machine has a separate folder on Files. Add a prepared root.ext4 there for local console testing. For graphics, create a matching container on Android.").foregroundStyle(.secondary)
+            Divider()
+            HStack {
+                Label("Memory",systemImage:"memorychip")
+                Spacer()
+                Stepper("\(ram) GiB",value:$ram,in:2...Machine.maxRAM)
+            }
+            Slider(value:Binding(get:{ Double(ram) },set:{ ram = Int($0) }),in:2...Double(max(3,Machine.maxRAM)),step:1)
+            HStack {
+                Label("Storage",systemImage:"internaldrive")
+                Spacer()
+                Stepper("\(storage) GiB",value:$storage,in:24...512,step:8)
+            }
+            Slider(value:Binding(get:{ Double(storage) },set:{ storage = Int($0) }),in:24...512,step:8)
+            Text("The disk grows as you use it. Each VM stores its own changes on Files.").foregroundStyle(.secondary)
+            Text("Local HarmonyOS boot is experimental.").font(.callout)
             if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("Cancel") { machines.creating = false }.keyboardShortcut(.cancelAction)
                 Button("Create") {
-                    do { try machines.add(name,pc:pc) }
+                    do { try machines.add(name,pc:pc,ram:ram,storage:storage) }
                     catch { errorText = error.localizedDescription }
                 }.keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             }
@@ -292,7 +297,7 @@ struct Library: View {
             }
             Section("Actions") {
                 action("New VM…","plus",true) { machines.creating = true }.keyboardShortcut("n")
-                action("Android Device…","cable.connector",m.idle) { m.fullRequested = false; m.setup = true }
+                action("Android Device…","cable.connector",m.idle) { m.fullRequested = false; m.setup = true; m.scan() }
                 action("Full Screen","arrow.up.left.and.arrow.down.right",m.idle || m.viewer) { start(true) }
                     .keyboardShortcut("f",modifiers:[.command,.control])
                 action("Release Mouse","cursorarrow.motionlines",m.viewer && e.pc && m.capture) { m.command("r") }
@@ -316,7 +321,14 @@ struct Library: View {
                 VStack(spacing:12) {
                     ProgressView().controlSize(.large)
                     Text(m.busy).font(.headline)
-                    if m.busy == "Downloading firmware" { ProgressView(value:m.percent).frame(width:240) }
+                    if m.busy == "Local VM" {
+                        Text("Release Mouse  ⌃⌥G     Full Screen  ⌘F").foregroundStyle(.secondary)
+                        Button("Show Guest") {
+                            if let pid = m.task?.processIdentifier {
+                                NSRunningApplication(processIdentifier:pid)?.activate()
+                            }
+                        }
+                    }
                     Button("Stop") { m.stop() }
                 }.environment(\.colorScheme,.light)
             }
@@ -324,38 +336,25 @@ struct Library: View {
     }
     var details: some View {
         VStack(spacing:0) {
-            row("Status","info.circle",m.idle ? (m.connected ? "Ready · "+m.serial : "No Android device connected") : m.busy)
-            row("Architecture","cpu","ARM64")
+            row("Status","info.circle",m.idle ? (e.ready ? "Stopped" : "Waiting for system image") : m.busy)
+            row("Architecture","cpu","ARM64 · Apple Hypervisor")
+            row("Display","display",e.pc ? "1600 × 1000" : "720 × 1440")
             row("Machine",e.symbol,e.model)
             row("HarmonyOS","square.stack.3d.up",e.version)
-            row("Storage","externaldrive",e.available ? "Files / Droidmony / "+e.location : "Files drive disconnected")
-            HStack(spacing:13) {
-                Image(systemName:"arrow.down.circle").frame(width:20)
-                Text("Firmware").fontWeight(.semibold)
-                Spacer()
-                if e.downloaded {
-                    Button("Send ZIP to Android") {
-                        m.run("Transferring",bin+"adb",m.target+["push",e.zip,"/sdcard/Download/Droidmony-"+e.rawValue+"-\(UUID().uuidString.prefix(6)).zip"])
-                    }.disabled(!remote)
-                } else {
-                    Button((size(e.zip+".part") > 0 ? "Resume" : "Download") + (e.pc ? " · 12 GB" : " · 7 GB")) { m.download() }
-                        .disabled(!e.available || !m.idle)
-                }
-            }.frame(height:38)
-            Divider().padding(.vertical,9)
-            if e.pc && m.capture {
-                Text("In the viewer, tap left Option to release the mouse or press ⌘F for full screen.")
-                    .font(.callout).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading).padding(.bottom,10)
+            row("Memory","memorychip","\(e.ram) GiB")
+            row("Storage","externaldrive",e.available ? "\(e.storage) GiB · Files" : "Files drive disconnected")
+            if !e.ready {
+                Label("The local system image is still required. Connect Files and check the Images folder.",systemImage:"exclamationmark.triangle")
+                    .foregroundStyle(.secondary).padding(.top,6)
             }
-                    DisclosureGroup("Local runtime · Experimental",isExpanded:$expanded) {
-                        VStack(alignment:.leading,spacing:10) {
-                            Text("Run an ARM64 check or start a prepared root.ext4 image in a temporary VM. Serial output only. HarmonyOS graphics require Android.").foregroundStyle(.secondary)
-                            HStack {
-                                Button("Test Runtime") { m.check(false) }.disabled(!m.idle)
-                                Button("Start Image") { m.check(true) }.disabled(!m.idle || size(e.disk) == 0)
-                            }
-                        }.padding(.top,6)
-                    }
+            Divider().padding(.vertical,9)
+            DisclosureGroup("Diagnostics",isExpanded:$expanded) {
+                HStack {
+                    Button("Test Runtime") { m.check(false) }.disabled(!m.idle)
+                    Button("Test Raw Image") { m.check(true) }.disabled(!m.idle || size(e.disk) == 0)
+                    Spacer()
+                }.padding(.top,8)
+            }
                     if !m.log.isEmpty {
                         Text(m.log).font(.system(.callout,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding().background(.quaternary,in:RoundedRectangle(cornerRadius:10))
                     }
@@ -374,7 +373,7 @@ struct Library: View {
                     Button { machines.creating = true } label: { Label("New VM",systemImage:"plus") }
                 }
                 ToolbarItemGroup {
-                    Button { m.fullRequested = false; m.setup = true } label: { Label("Android Device",systemImage:"cable.connector") }.disabled(!m.idle)
+                    Button { m.fullRequested = false; m.setup = true; m.scan() } label: { Label("Android Device",systemImage:"cable.connector") }.disabled(!m.idle)
                     Button { m.scan() } label: { Label("Refresh",systemImage:"arrow.clockwise") }.disabled(!m.idle)
                     Button { m.command("r") } label: { Label("Release Mouse",systemImage:"cursorarrow.motionlines") }.disabled(!m.viewer || !e.pc || !m.capture)
                     Button { start(true) } label: { Label("Full Screen",systemImage:"arrow.up.left.and.arrow.down.right") }.disabled(!m.idle && !m.viewer)
@@ -408,16 +407,18 @@ struct Library: View {
                 Button("Install") { m.run("Installing",bin+"adb",m.target+["install","-r",apk]) }
             }
         }
-        .sheet(isPresented:$machines.creating) { NewMachine(machines:machines) }
-        .onAppear { if m.idle { m.scan() } }
-        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in machines.reload() }
+
+
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()) { _ in
-            if m.busy == "Downloading firmware" { m.percent = min(1,Double(size(e.zip+".part"))/Double(e.bytes)) }
             if m.idle { m.objectWillChange.send() }
         }
         .sheet(isPresented:$m.settings) {
             VStack(alignment:.leading,spacing:15) {
-                Text("Guest Settings").font(.title2.bold())
+                Text("Machine Settings").font(.title2.bold())
+                LabeledContent("Memory",value:"\(e.ram) GiB")
+                LabeledContent("Virtual disk",value:"\(e.storage) GiB")
+                Divider()
+                Text("Optional Android viewer").font(.headline)
                 Toggle("Capture the mouse on Desktop",isOn:$m.capture)
                 Toggle("Forward Android audio",isOn:$m.audio)
                 Toggle("Use a separate Android display",isOn:$m.virtual)
@@ -429,12 +430,39 @@ struct Library: View {
     }
 }
 
-@main struct Droidmony: App {
+@main struct Darwinmony: App {
     @StateObject var machines = Machines()
     var body: some Scene {
-        Window("Droidmony",id:"library") {
-            Library(machines:machines,m:machines.selected).onDisappear { machines.stopAll() }
-                .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)) { _ in machines.stopAll() }
+        Window("Darwinmony",id:"library") {
+            Group {
+                if let selected = machines.selected {
+                    Library(machines:machines,m:selected)
+                } else {
+                    NavigationSplitView {
+                        List {
+                            Button { machines.creating = true } label: { Label("New VM…",systemImage:"plus") }
+                                .keyboardShortcut("n")
+                        }.listStyle(.sidebar).buttonStyle(.plain)
+                    } detail: {
+                        VStack(spacing:14) {
+                            Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:96,height:96)
+                            Text("Darwinmony").font(.title.bold())
+                            Text("No virtual machines").font(.headline)
+                            Text("Choose Phone or Desktop, then set memory and disk size.").foregroundStyle(.secondary)
+                            Button("Create Virtual Machine…") { machines.creating = true }
+                                .buttonStyle(.borderedProminent).controlSize(.large)
+                        }.navigationTitle("Darwinmony")
+                        .toolbar { Button { machines.creating = true } label: { Label("New VM",systemImage:"plus") } }
+                    }.frame(minWidth:810,minHeight:580)
+                }
+            }
+            .sheet(isPresented:$machines.creating) { NewMachine(machines:machines) }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
+                machines.reload()
+                if machines.selected == nil { machines.selected = machines.sessions.first }
+            }
+            .onDisappear { machines.stopAll() }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)) { _ in machines.stopAll() }
         }.defaultSize(width:948,height:780)
     }
 }

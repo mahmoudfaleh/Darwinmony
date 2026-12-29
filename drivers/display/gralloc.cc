@@ -22,7 +22,12 @@ static bool layout(const AllocInfo&a,u32*stride,u64*size){ if(!a.w||!a.h||(a.for
   case 24:case 25:case 28:case 29: *stride=(a.w+255)&~255u; *size=(u64)*stride*h*3/2; break; case 35:case 36: *stride=(a.w*2+255)&~255u; *size=(u64)*stride*h*3/2; break;
   case 22:case 23:case 26:case 27: *stride=(a.w+255)&~255u; *size=(u64)*stride*h*2; break; case 38: *stride=a.w; *size=(u64)a.w*a.h; break;
   default:
+#ifdef LOCAL_MAC
+    // Lavapipe linear images align each row to four pixels.
+    *stride=((a.w+3)&~3u)*bpp(a.format);
+#else
     *stride=d_plain(a.usage)?d_tight(a.w*bpp(a.format),bpp(a.format)):d_row(a.w*bpp(a.format),bpp(a.format));
+#endif
     *size=(u64)*stride*a.h; } if(a.expected>*size)*size=a.expected; return *size<(1ull<<31); }
 struct Buffers {
   virtual ~Buffers(){}

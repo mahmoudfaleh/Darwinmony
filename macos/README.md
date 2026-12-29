@@ -1,31 +1,56 @@
-# Droidmony for this Mac
+# Darwinmony for Apple silicon
 
-Open Droidmony from Applications. The Mac app manages multiple phone and desktop profiles and displays a connected Android device through a modified scrcpy 5.0.1 viewer. A supported Android 12+ device with Adreno or a compatible Mali GPU runs the graphical guest. The Mac does not boot a graphical HarmonyOS system independently.
+The Mac app starts with an empty library. Connect the Files drive and open Darwinmony in Applications. Select **+** or **Command-N**, name your VM, choose Phone or Desktop, set memory and storage and click **Create**. Play starts a local QEMU window. No Android device is needed for this path.
 
-1. Connect the Files drive. The app uses /Volumes/Files/Droidmony with Phone, Desktop and Software subfolders. The verified upstream Android installer is Software/droidmony-0.2.0.apk.
-2. Connect Android by USB, enable USB debugging, approve the Mac, then select Android Device and Refresh. Install the Android app if needed.
-3. Pick Phone or Desktop and click Play. In the Android app complete setup and choose the matching Pura 70 Pro+ or MateBook Pro container. Only one can run at once. The sidebar sets the firmware, viewer options and disk path. The Android app controls which container starts.
-4. Download firmware inside Android or use the Mac Download button and then Send ZIP to Android. Choose the transferred file in Downloads on Android. Mac downloads resume from .part files and check the byte count. The Android container needs 13 GB or 22 GB plus any ZIP.
-5. In the viewer use Command-F for full screen and tap left Option alone to release a captured mouse. Click the guest to recapture. Closing the viewer leaves the Android container running. Use Droidmony on Android to shut it down.
+- **Phone** uses the Pura 70 Pro+ 7.0.0.107 firmware at 720 × 1440.
+- **Desktop** uses the MateBook Pro 7.0.0.105 firmware at 1600 × 1000.
+- Select **Full Screen** to start in full screen. In the guest window press **Control-Option-G** to release the mouse and **Command-F** to toggle full screen. Use **Stop** in the library before ejecting Files. Stop requests a disk sync and powers off the VM. Save work first.
+- Each machine has four virtual CPUs. The default allocation on this Mac is 6 GiB of memory and a 48 GiB disk. The disk grows with use. Allow memory for macOS and other VMs when running more than one.
+- **Android Device** is an optional separate USB viewer. It requires an Android device supported by upstream Droidmony with USB debugging approved. Left Option releases its captured mouse.
 
-## Multiple machines
+## Storage
 
-Use **+** or Command-N to create a named Phone or Desktop profile. Profiles are saved in separate UUID folders under Files/Droidmony/VMs. Select a profile and use Show in Finder to locate its files. Viewer preferences are saved separately on the Mac. Switch machines while another is running to view its controls or start another session.
+Keep the entire /Volumes/Files/Droidmony folder together. Images/Pura-107.qcow2 and Images/MateBook-105.qcow2 are shared base disks. Changing or moving these files can break every dependent VM. Each VMs/<UUID> folder holds machine.json and a writable System.qcow2 overlay. Back up both the base disks and the VM folders with the app closed. The app expects this drive name and the Homebrew tools on this Mac.
 
-Independent local QEMU sessions can run together if the Mac has enough free memory. Each image uses 4 GB of guest RAM. Simultaneous Android sessions require separate connected devices. Create and select the corresponding containers in Droidmony on each device. Creating a profile on the Mac does not install firmware.
+## How local startup works
 
-## Local ARM64 runtime
+QEMU runs an Alpine Linux ARM64 kernel through Apple's Hypervisor framework. Inside the VM, the upstream msh runtime starts the adjusted HarmonyOS userspace from a growing ext4 filesystem. The port connects the display protocol to virtio-gpu using shared buffers, software composition and Mesa Lavapipe. Graphics run on CPU. The VM has no network, audio device, or access to Mac files outside its virtual disk. This is experimental and does not boot Huawei's hardware kernel.
 
-Expand Local runtime and click Test Runtime. An Alpine ARM64 VM runs the upstream msh helper and BusyBox uname and id through msh. Both profiles test the same engine. Start Image expects a trusted raw ext4 filesystem named root.ext4 in the selected folder with an already prepared Droidmony 0.2.0 root at its top level. The VM uses temporary writes, no network and serial output only. It attempts second-stage init. Full HarmonyOS startup has not been verified. The firmware ZIP is not a disk image. Android display, GPU and device services have no local replacements yet.
+## Building
 
-## Build and tests
+Use Xcode command line tools, Homebrew QEMU, e2fsprogs, Vulkan headers, glslang, Python 3, Zig 0.13, Git, scrcpy 5.0.1, adb, SDL3, FFmpeg, libusb, Meson, pkg-config and Ninja. The scripts assume Homebrew under /opt/homebrew. Run from the repository root.
 
-This build targets this Apple silicon Mac and its Homebrew libraries under /opt/homebrew. Keep adb, QEMU, SDL3, FFmpeg and libusb installed. Build with Xcode command line tools, Python 3, Git, scrcpy 5.0.1, Meson, pkg-config and Ninja. Run `bash macos/build.sh` and `bash macos/test.sh`. Output is in `build/Droidmony.app`. Create Phone, Desktop and Software folders under /Volumes/Files/Droidmony and copy build/mac/droidmony-0.2.0.apk into Software for Android installation. An optional absolute ext4 test disk path containing /bin/busybox can be passed to test.sh. The app is locally ad hoc signed.
+```sh
+bash macos/build.sh
+bash macos/test.sh
+bash macos/firmware-test.sh --online
+```
 
-Based on NarYuki/Droidmony 8fb052707bc87c4acaf887aaa4d82bd8f2724271 under AGPL-3.0. See LICENSE and THIRD_PARTY.md. The viewer patch targets Genymobile/scrcpy v5.0.1 under Apache-2.0. Alpine Linux v3.22 aarch64 linux-virt 6.12.123-r0 and busybox-static 1.37.0-r24 are GPL-2.0 components. Build inputs and checksums are in build.sh. No Huawei firmware is included.
+The build creates a locally signed build/Darwinmony.app. Firmware tests use Java 25 and KOTLIN_HOME pointing to the Kotlin 2.3.20 compiler distribution. Omit --online to skip Huawei header checks. The Android viewer can install the verified build/mac/droidmony-0.2.0.apk if copied to Software on the drive.
 
-## HarmonyOS checks
+## Preparing fresh base images
 
-With Java 25 and KOTLIN_HOME pointing to the Kotlin 2.3.20 compiler distribution, run `bash macos/firmware-test.sh --online`. This compiles the upstream common and JVM code and runs the test suite, then calls TryKt to read the metadata from both Huawei packages. Omit --online to skip Huawei requests. Maven dependencies are downloaded on first use.
+Only use firmware you are authorized to use. Huawei firmware is excluded from this repository. Mount a case-sensitive APFS staging volume at /Volumes/DroidmonyBuild with at least 65 GiB available. Allow another 35 GiB for the final disks on Files plus room for VM writes. Set DROIDMONY_STAGE and DROIDMONY_LIBRARY to override build locations. The installed app uses /Volumes/Files/Droidmony.
 
-Verified with 53 passing upstream tests, both firmware headers recognized, five profile records restored from a temporary library, and two concurrent ARM64 smoke tests. No graphical guest boot or physical device input was verified.
+```sh
+mkdir -p /Volumes/Files/Droidmony/Images
+bash macos/prepare.sh phone
+bash macos/prepare.sh desktop
+```
+
+Each command streams the official package, checks and extracts partitions with the upstream reader, adjusts the root filesystem and converts it to QCOW2. If extraction succeeded and only conversion failed, use bash macos/image.sh with the same profile. Existing bases are protected against replacement.
+
+## Test procedure
+
+Run the following with the app installed. Use a fresh output directory for a clean boot. Reusing it retains guest changes. Diagnostic logs and screen captures can contain private data. These test disks stay outside the app library.
+
+```sh
+python3 macos/boot-test.py phone --diagnostic --seconds 540 --output /Volumes/Files/Droidmony/Build/check-phone
+python3 macos/boot-test.py desktop --diagnostic --seconds 540 --output /Volumes/Files/Droidmony/Build/check-desktop
+```
+
+Inspect serial.log and display.ppm. A working framebuffer or an init message alone does not establish that a user can interact with HarmonyOS.
+
+## Credits
+
+Based on NarYuki/Droidmony 8fb052707bc87c4acaf887aaa4d82bd8f2724271 under AGPL-3.0. See LICENSE and THIRD_PARTY.md. The viewer patch targets Genymobile/scrcpy v5.0.1 under Apache-2.0. Alpine Linux v3.22 aarch64 linux-virt 6.12.123-r0 and busybox-static 1.37.0-r24 are GPL-2.0 components. Build inputs and checksums appear in build.sh, alpine.sha256 and mesa.sha256.
