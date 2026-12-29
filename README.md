@@ -2,7 +2,7 @@
 
 [Mac app, build instructions and test results](macos/README.md)
 
-This fork adds a SwiftUI library for multiple phone and desktop profiles, a full-screen Android viewer and an experimental local ARM64 console. Graphical HarmonyOS sessions still require a compatible Android device. The original Android project follows below.
+This fork adds a SwiftUI library for multiple phone and desktop profiles, a full-screen Android viewer and an experimental local ARM64 console. Graphical HarmonyOS sessions still require a compatible Android device. The original Android project follows below. Warning this is vibe coded and with no warranty or guarantee of support, this project my be discontinued at anytime, you have been warned
 
 ---
 
