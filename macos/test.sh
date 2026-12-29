@@ -4,6 +4,8 @@ cd "$(dirname "$0")"
 W="${DROIDMONY_WORK:-$PWD/../build/mac}"
 swiftc Machines.swift MachineTests.swift -o "$W/MachineTests"
 "$W/MachineTests"
+swiftc -O -parse-as-library MetalScreen.swift MetalTests.swift -o "$W/MetalTests"
+"$W/MetalTests"
 cd "${DROIDMONY_APP:-$PWD/../build/Darwinmony.app}/Contents"
 codesign --verify --deep --strict ..
 MacOS/Viewer --version
@@ -21,7 +23,7 @@ check_profile() {
   fi
   result=$(qemu-system-aarch64 "${args[@]}" -append "console=ttyAMA0 quiet panic=1 profile=$profile$extra")
   echo "$result"
-  grep -q "Droidmony / $profile" <<<"$result"
+  grep -q "Darwinmony / $profile" <<<"$result"
   grep -q 'Framebuffer readback passed' <<<"$result"
   grep -q 'Runtime check passed' <<<"$result"
   grep -q 'msh: ready' <<<"$result"

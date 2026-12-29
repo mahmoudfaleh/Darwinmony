@@ -109,7 +109,32 @@ API VkResult x_vkAcquireImageOHOS(VkDevice d,VkImage,int fd,VkSemaphore s,VkFenc
   if(s){ VkImportSemaphoreFdInfoKHR i={VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,nullptr,s,VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,g}; r=D(vkImportSemaphoreFdKHR)(d,&i); if(!r)acq_set(s); else if(g>=0)close(g); } if(f){ int q=s?fd:g; VkImportFenceFdInfoKHR i={VK_STRUCTURE_TYPE_IMPORT_FENCE_FD_INFO_KHR,nullptr,f,VK_FENCE_IMPORT_TEMPORARY_BIT,VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,q}; VkResult z=D(vkImportFenceFdKHR)(d,&i); if(z&&q>=0)close(q); if(!r)r=z; } return r; }
 #endif
 API void x_vkDestroySemaphore(VkDevice d,VkSemaphore s,const VkAllocationCallbacks*c){ acq_clear(s); D(vkDestroySemaphore)(d,s,c); }
+#ifdef LOCAL_MAC
+// A SYNC_FD export transfers the binary signal. Consume it on the queue
+// before returning Linux's already-signalled descriptor (-1).
+API VkResult x_vkImportSemaphoreFdKHR(VkDevice d,const VkImportSemaphoreFdInfoKHR*i){
+  if(i->handleType!=VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+  return x_vkAcquireImageOHOS(d,VK_NULL_HANDLE,i->fd,i->semaphore,VK_NULL_HANDLE);
+}
+API VkResult x_vkGetSemaphoreFdKHR(VkDevice d,const VkSemaphoreGetFdInfoKHR*i,int*fd){
+  if(i->handleType!=VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+  VkPipelineStageFlags mask=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+  VkSubmitInfo wait={VK_STRUCTURE_TYPE_SUBMIT_INFO,nullptr,1,&i->semaphore,&mask};
+  VkQueue q=localQueue(d);
+  VkResult r=D(vkQueueSubmit)(q,1,&wait,VK_NULL_HANDLE);
+  if(!r)r=D(vkQueueWaitIdle)(q);
+  if(!r)*fd=-1;
+  return r;
+}
+API VkResult x_vkCreateSemaphore(VkDevice d,const VkSemaphoreCreateInfo*i,const VkAllocationCallbacks*a,VkSemaphore*s){
+  VkSemaphoreCreateInfo copy=*i;
+  const auto *next=(const VkBaseInStructure*)copy.pNext;
+  if(next&&next->sType==VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO)copy.pNext=next->pNext;
+  return D(vkCreateSemaphore)(d,&copy,a,s);
+}
+#else
 API VkResult x_vkImportSemaphoreFdKHR(VkDevice d,const VkImportSemaphoreFdInfoKHR*i){ VkResult r=D(vkImportSemaphoreFdKHR)(d,i); if(!r&&i)acq_clear(i->semaphore); return r; }
+#endif
 API VkResult x_vkQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo*b,VkFence f){ if(!n||!b||!__atomic_load_n(&nacq,__ATOMIC_ACQUIRE))return D(vkQueueSubmit)(q,n,b,f);
   size_t tw=0,ts=0; for(u32 i=0;i<n;i++){ if(!add_ok(tw,b[i].pWaitSemaphores?b[i].waitSemaphoreCount:0)||!add_ok(ts,b[i].pSignalSemaphores?b[i].signalSemaphoreCount:0))return VK_ERROR_OUT_OF_HOST_MEMORY; }
   if(!tw&&!ts)return D(vkQueueSubmit)(q,n,b,f);
@@ -203,14 +228,22 @@ API VkResult x_vkQueueSignalReleaseImageOHOS(VkQueue q,u32 n,const VkSemaphore*w
 API VkResult x_vkSetFrontWindowStatusHUAWEI(VkDevice,void*){ return VK_SUCCESS; }
 // ---- instance and device ----
 API VkResult x_vkCreateInstance(const VkInstanceCreateInfo*c,const VkAllocationCallbacks*a,VkInstance*o){ if(!load())return VK_ERROR_INCOMPATIBLE_DRIVER; VkResult r=((PFN_vkCreateInstance)tu_gipa(nullptr,"vkCreateInstance"))(c,a,o); if(!r)inst=*o; else LOG(6,"instance: %{public}d",r); return r; }
-static const VkExtensionProperties own[]={{"VK_OHOS_native_buffer",11},{"VK_OHOS_external_memory",1}};
+static const VkExtensionProperties own[]={{"VK_OHOS_native_buffer",11},{"VK_OHOS_external_memory",1}
+#ifdef LOCAL_MAC
+,{"VK_KHR_external_semaphore_fd",1}
+#endif
+};
 #ifdef LOCAL_MAC
 static const char*const need[]={"VK_KHR_external_memory_fd","VK_EXT_external_memory_dma_buf","VK_KHR_push_descriptor"};
 #else
 static const char*const need[]={"VK_KHR_external_memory_fd","VK_EXT_external_memory_dma_buf","VK_EXT_image_drm_format_modifier","VK_KHR_external_semaphore_fd","VK_KHR_external_fence_fd","VK_KHR_push_descriptor"};
 #endif
-API VkResult x_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice p,const char*layer,u32*n,VkExtensionProperties*o){ auto f=I(vkEnumerateDeviceExtensionProperties); u32 k=0; VkResult r=f(p,layer,&k,nullptr); if(r)return r; VkExtensionProperties*t=(VkExtensionProperties*)calloc(k+2,sizeof(VkExtensionProperties)); f(p,layer,&k,t); memcpy(t+k,own,sizeof own); k+=2; if(!o)*n=k; else { u32 c=*n<k?*n:k; memcpy(o,t,c*sizeof *t); *n=c; r=c<k?VK_INCOMPLETE:VK_SUCCESS; } free(t); return r; }
-API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,const VkAllocationCallbacks*a,VkDevice*o){ VkDeviceCreateInfo k=*c; const char**e=(const char**)calloc(k.enabledExtensionCount+16,sizeof(char*)); u32 n=0; for(u32 i=0;i<c->enabledExtensionCount;i++)if(!strstr(c->ppEnabledExtensionNames[i],"_OHOS_")&&!strstr(c->ppEnabledExtensionNames[i],"_HUAWEI_"))e[n++]=c->ppEnabledExtensionNames[i]; for(auto*s:need){ bool have=false; for(u32 i=0;i<n;i++)have|=!strcmp(e[i],s); if(!have)e[n++]=s; } k.enabledExtensionCount=n; k.ppEnabledExtensionNames=e; tu_gdpa=I(vkGetDeviceProcAddr); VkResult r=I(vkCreateDevice)(p,&k,a,o); if(!r){ if(!dev0)dev0=*o; } else { LOG(6,"device: %{public}d",r); for(u32 i=0;i<n;i++)LOG(5,"asked for %{public}s",e[i]); } free(e); return r; }
+API VkResult x_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice p,const char*layer,u32*n,VkExtensionProperties*o){ auto f=I(vkEnumerateDeviceExtensionProperties); u32 k=0; VkResult r=f(p,layer,&k,nullptr); if(r)return r; VkExtensionProperties*t=(VkExtensionProperties*)calloc(k+sizeof(own)/sizeof(*own),sizeof(VkExtensionProperties)); f(p,layer,&k,t); memcpy(t+k,own,sizeof own); k+=sizeof(own)/sizeof(*own); if(!o)*n=k; else { u32 c=*n<k?*n:k; memcpy(o,t,c*sizeof *t); *n=c; r=c<k?VK_INCOMPLETE:VK_SUCCESS; } free(t); return r; }
+API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,const VkAllocationCallbacks*a,VkDevice*o){ VkDeviceCreateInfo k=*c; const char**e=(const char**)calloc(k.enabledExtensionCount+16,sizeof(char*)); u32 n=0; for(u32 i=0;i<c->enabledExtensionCount;i++)
+#ifdef LOCAL_MAC
+  if(strcmp(c->ppEnabledExtensionNames[i],"VK_KHR_external_semaphore_fd"))
+#endif
+  if(!strstr(c->ppEnabledExtensionNames[i],"_OHOS_")&&!strstr(c->ppEnabledExtensionNames[i],"_HUAWEI_"))e[n++]=c->ppEnabledExtensionNames[i]; for(auto*s:need){ bool have=false; for(u32 i=0;i<n;i++)have|=!strcmp(e[i],s); if(!have)e[n++]=s; } k.enabledExtensionCount=n; k.ppEnabledExtensionNames=e; tu_gdpa=I(vkGetDeviceProcAddr); VkResult r=I(vkCreateDevice)(p,&k,a,o); if(!r){ if(!dev0)dev0=*o; } else { LOG(6,"device: %{public}d",r); for(u32 i=0;i<n;i++)LOG(5,"asked for %{public}s",e[i]); } free(e); return r; }
 #include "blur.h"
 // ---- entry points ----
 // A shader that reads the pixel it draws over (an input attachment that is also the target): DDGR counts the edges of its paths that way, triangle over triangle.
@@ -233,7 +266,11 @@ static VKAPI_ATTR PFN_vkVoidFunction x_vkGetInstanceProcAddr(VkInstance,const ch
 // 0 for the renderer, because with a tile size it leaves out everything between several changed places and counts on an addition of Huawei's to keep it.
 // When the clock and the text cursor changed together, the box around both lost its icons, texts and windows.
 API void x_vkGetRenderAreaGranularity(VkDevice d,VkRenderPass p,VkExtent2D*g){ static int rs=-1; if(rs<0){ char b[256]; int f=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC),n=f<0?0:(int)read(f,b,255); if(f>=0)close(f); b[n>0?n:0]=0; rs=strstr(b,"render_service")!=nullptr; } if(rs)*g={0,0}; else D(vkGetRenderAreaGranularity)(d,p,g); }
-static const Ent mine[]={E(vkGetInstanceProcAddr),E(vkGetRenderAreaGranularity),E(vkGetDeviceProcAddr),E(vkCreateInstance),E(vkCreateDevice),E(vkEnumerateDeviceExtensionProperties),E(vkGetPhysicalDeviceImageFormatProperties2),{"vkGetPhysicalDeviceImageFormatProperties2KHR",(PFN_vkVoidFunction)x_vkGetPhysicalDeviceImageFormatProperties2},E(vkAllocateMemory),E(vkCreateImage),E(vkDestroyImage),E(vkBindImageMemory2),{"vkBindImageMemory2KHR",(PFN_vkVoidFunction)x_vkBindImageMemory2},E(vkCreateImageView),E(vkCreateSamplerYcbcrConversion),{"vkCreateSamplerYcbcrConversionKHR",(PFN_vkVoidFunction)x_vkCreateSamplerYcbcrConversion},
+static const Ent mine[]={
+#ifdef LOCAL_MAC
+ E(vkGetSemaphoreFdKHR),E(vkCreateSemaphore),
+#endif
+ E(vkGetInstanceProcAddr),E(vkGetRenderAreaGranularity),E(vkGetDeviceProcAddr),E(vkCreateInstance),E(vkCreateDevice),E(vkEnumerateDeviceExtensionProperties),E(vkGetPhysicalDeviceImageFormatProperties2),{"vkGetPhysicalDeviceImageFormatProperties2KHR",(PFN_vkVoidFunction)x_vkGetPhysicalDeviceImageFormatProperties2},E(vkAllocateMemory),E(vkCreateImage),E(vkDestroyImage),E(vkBindImageMemory2),{"vkBindImageMemory2KHR",(PFN_vkVoidFunction)x_vkBindImageMemory2},E(vkCreateImageView),E(vkCreateSamplerYcbcrConversion),{"vkCreateSamplerYcbcrConversionKHR",(PFN_vkVoidFunction)x_vkCreateSamplerYcbcrConversion},
  E(vkQueryHpsEffectTypeHUAWEI),E(vkGetBlurImageSizeHUAWEI),E(vkCmdDrawImageEffectHUAWEI),E(vkCmdBeginRenderPass),E(vkCmdBeginRenderPass2),{"vkCmdBeginRenderPass2KHR",(PFN_vkVoidFunction)x_vkCmdBeginRenderPass2},E(vkBeginCommandBuffer),E(vkEndCommandBuffer),E(vkCmdPushConstants),E(vkCreateRenderPass),E(vkCreateRenderPass2),{"vkCreateRenderPass2KHR",(PFN_vkVoidFunction)x_vkCreateRenderPass2},E(vkDestroyRenderPass),E(vkCmdBindPipeline),E(vkCmdSetViewport),E(vkCmdSetScissor),E(vkCreateShaderModule),E(vkDestroyShaderModule),E(vkCreateGraphicsPipelines),E(vkCmdBlitImage),E(vkCmdBlitImage2),{"vkCmdBlitImage2KHR",(PFN_vkVoidFunction)x_vkCmdBlitImage2},E(vkDestroySemaphore),E(vkImportSemaphoreFdKHR),E(vkQueueSubmit),E(vkQueueSubmit2),{"vkQueueSubmit2KHR",(PFN_vkVoidFunction)x_vkQueueSubmit2},E(vkQueueBindSparse),E(vkGetNativeBufferPropertiesOHOS),E(vkGetMemoryNativeBufferOHOS),E(vkGetSwapchainGrallocUsageOHOS),E(vkAcquireImageOHOS),E(vkQueueSignalReleaseImageOHOS),E(vkSetFrontWindowStatusHUAWEI)};
 static PFN_vkVoidFunction look(const char*n){ for(auto&e:mine)if(!strcmp(e.n,n))return e.f; return nullptr; }
 static VKAPI_ATTR PFN_vkVoidFunction x_vkGetInstanceProcAddr(VkInstance i,const char*n){ if(!n||!load())return nullptr; if(auto f=look(n))return f; return tu_gipa(i,n); }

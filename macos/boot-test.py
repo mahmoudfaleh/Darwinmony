@@ -8,6 +8,7 @@ p.add_argument('--ram',type=int,default=6)
 p.add_argument('--base',type=Path)
 p.add_argument('--output',type=Path,required=True)
 p.add_argument('--app',type=Path,default=Path('/Applications/Darwinmony.app'))
+p.add_argument('--metal-probe',type=Path)
 p.add_argument('--diagnostic',action='store_true')
 args=p.parse_args()
 desktop=args.profile=='desktop'
@@ -34,10 +35,17 @@ with tempfile.TemporaryDirectory(dir='/tmp') as temp, log.open('wb') as stream:
          '-drive','file='+str(disk)+',format=qcow2,if=none,id=root',
          '-device','virtio-blk-device,drive=root','-serial','stdio','-monitor','none',
          '-qmp','unix:'+monitor+',server=on,wait=off','-no-reboot','-nic','none']
+    probe=None
+    if args.metal_probe:
+        video=temp+'/video'
+        cmd+=['-device','virtio-serial-device','-chardev','socket,id=video,path='+video+',server=on,wait=off','-device','virtserialport,chardev=video,name=darwinmony.frames']
     proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=stream,stderr=subprocess.STDOUT)
     try:
         start=time.monotonic()
         while not Path(monitor).exists() and proc.poll() is None and time.monotonic()-start<15: time.sleep(.1)
+        if args.metal_probe:
+            while not Path(video).exists() and proc.poll() is None and time.monotonic()-start<15: time.sleep(.01)
+            probe=subprocess.Popen([args.metal_probe.resolve(),video,args.profile,out/'metal.png'])
         conn=socket.socket(socket.AF_UNIX)
         conn.settimeout(20)
         conn.connect(monitor)
@@ -53,13 +61,14 @@ with tempfile.TemporaryDirectory(dir='/tmp') as temp, log.open('wb') as stream:
         next_frame=8
         while proc.poll() is None:
             age=time.monotonic()-start
-            if age>=next_frame or age>=args.seconds:
+            if probe and probe.poll() is not None: break
+            if not probe and (age>=next_frame or age>=args.seconds):
                 frame=out/'display.ppm'
                 request('screendump',filename=str(frame))
                 data=frame.read_bytes().split(b'\n',3)[-1]
                 print(round(age),'seconds, sampled colors',len(set(data[::1203])),flush=True)
                 next_frame=age+30
-            if age>=args.seconds: break
+            if age>=args.seconds or (out/'stop-test').exists(): break
             time.sleep(1)
     finally:
         if proc.poll() is None:
@@ -69,7 +78,8 @@ with tempfile.TemporaryDirectory(dir='/tmp') as temp, log.open('wb') as stream:
             except subprocess.TimeoutExpired:
                 proc.terminate()
                 proc.wait(timeout=10)
-text=log.read_text(errors='replace')
-for marker in ('Starting HarmonyOS init','Display listening','Display connected','First display submission','All boot events are fired'):
+        if probe: print("Metal capture status",probe.wait(timeout=10))
+text=log.read_text(errors='replace').replace('<6>', '\n<6>').replace('<4>', '\n<4>')
+for marker in ('Starting HarmonyOS init','Display listening','Display connected','First display submission','First Metal submission','All boot events are fired'):
     print(marker,marker in text)
-print('Ready signals:',[s for s in text.splitlines() if 'Handle set param' in s and ('lockscreen.ready' in s or 'launcher.ready' in s)][:3])
+print('Ready signals:',[s for s in text.splitlines() if 'Handle set param' in s and ('bootevent.lockscreen.ready' in s or 'bootevent.launcher.ready' in s)][:3])

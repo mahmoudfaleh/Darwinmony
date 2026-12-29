@@ -29,17 +29,27 @@ let package = "moe.n4tsu.ash"
         _virtual = AppStorage(wrappedValue:false,item.id+".virtual")
         serial = UserDefaults.standard.string(forKey:item.id+".serial") ?? ""
     }
+    var screen:MetalScreen?
+    var local:Bool {busy=="Local VM" && screen != nil}
+    func releaseMouse(){ if local {screen?.releaseMouse()} else {command("r")} }
     func start(_ full: Bool = false) {
+        if local {screen?.show(full);return}
         if viewer { command(full ? "f" : "w"); return }
         guard idle else { return }
         guard edition.ready else {
             log = "Local system image unavailable. Check Files/Droidmony/Images/" + edition.baseName + ".qcow2 and the VM disk."
             return
         }
-        let args = edition.bootArguments(full:full) + [
+        let display=MetalScreen(desktop:edition.pc)
+        screen=display
+        let args = edition.bootArguments(full:full,headless:display != nil) + (display?.args ?? []) + [
             "-kernel",bundle+"Resources/linux","-initrd",bundle+"Resources/initrd",
             "-append","console=ttyAMA0 quiet panic=1 container=1 grow=1 profile="+edition.rawValue.lowercased()]
         run("Local VM",bin+"qemu-system-aarch64",args)
+        if task != nil {
+            display?.onClose={ [weak self] in self?.stop() }
+            display?.launch(edition.name,full:full)
+        } else {display?.finish();screen=nil}
     }
     @Published var devices = [String]()
     @Published var serial = ""
@@ -98,6 +108,8 @@ let package = "moe.n4tsu.ash"
             process.waitUntilExit()
             DispatchQueue.main.async {
                 if view || name == "Checking Droidmony" { Self.reserved.remove(self.serial) }
+                self.screen?.finish()
+                self.screen=nil
                 self.task = nil
                 self.input = nil
                 self.busy = ""
@@ -298,9 +310,9 @@ struct Library: View {
             Section("Actions") {
                 action("New VM…","plus",true) { machines.creating = true }.keyboardShortcut("n")
                 action("Android Device…","cable.connector",m.idle) { m.fullRequested = false; m.setup = true; m.scan() }
-                action("Full Screen","arrow.up.left.and.arrow.down.right",m.idle || m.viewer) { start(true) }
+                action("Full Screen","arrow.up.left.and.arrow.down.right",m.idle || m.viewer || m.local) { start(true) }
                     .keyboardShortcut("f",modifiers:[.command,.control])
-                action("Release Mouse","cursorarrow.motionlines",m.viewer && e.pc && m.capture) { m.command("r") }
+                action("Release Mouse","cursorarrow.motionlines",m.local || (m.viewer && e.pc && m.capture)) { m.releaseMouse() }
                 action(m.viewer ? "Close Viewer" : "Stop","stop.fill",!m.idle) { m.stop() }
             }
             Section("Manage") {
@@ -322,9 +334,9 @@ struct Library: View {
                     ProgressView().controlSize(.large)
                     Text(m.busy).font(.headline)
                     if m.busy == "Local VM" {
-                        Text("Release Mouse  ⌃⌥G     Full Screen  ⌘F").foregroundStyle(.secondary)
+                        Text(m.local ? (e.pc ? "Click to capture · ⌃⌥G to release · ⌃⌘F for full screen":"Click or drag to touch · ⌃⌘F for full screen") : "Release Mouse  ⌃⌥G     Full Screen  ⌘F").foregroundStyle(.secondary)
                         Button("Show Guest") {
-                            if let pid = m.task?.processIdentifier {
+                            if m.local {m.start()} else if let pid = m.task?.processIdentifier {
                                 NSRunningApplication(processIdentifier:pid)?.activate()
                             }
                         }
@@ -375,9 +387,9 @@ struct Library: View {
                 ToolbarItemGroup {
                     Button { m.fullRequested = false; m.setup = true; m.scan() } label: { Label("Android Device",systemImage:"cable.connector") }.disabled(!m.idle)
                     Button { m.scan() } label: { Label("Refresh",systemImage:"arrow.clockwise") }.disabled(!m.idle)
-                    Button { m.command("r") } label: { Label("Release Mouse",systemImage:"cursorarrow.motionlines") }.disabled(!m.viewer || !e.pc || !m.capture)
-                    Button { start(true) } label: { Label("Full Screen",systemImage:"arrow.up.left.and.arrow.down.right") }.disabled(!m.idle && !m.viewer)
-                    Button { start() } label: { Label("Open Guest",systemImage:"play.fill") }.disabled(!m.idle && !m.viewer)
+                    Button { m.releaseMouse() } label: { Label("Release Mouse",systemImage:"cursorarrow.motionlines") }.disabled(!m.local && (!m.viewer || !e.pc || !m.capture))
+                    Button { start(true) } label: { Label("Full Screen",systemImage:"arrow.up.left.and.arrow.down.right") }.disabled(!m.idle && !m.viewer && !m.local)
+                    Button { start() } label: { Label("Open Guest",systemImage:"play.fill") }.disabled(!m.idle && !m.viewer && !m.local)
                     Button { m.settings = true } label: { Label("Settings",systemImage:"slider.horizontal.3") }.disabled(!m.idle)
                 }
             }

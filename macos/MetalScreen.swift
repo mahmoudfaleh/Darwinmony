@@ -1,0 +1,336 @@
+import AppKit
+import MetalKit
+
+// A dedicated virtio port carries little-endian layer descriptions and pixels.
+// Validate each message independently before asking Metal to upload it.
+struct GuestLayer {
+    let fields: [UInt32]
+    let data: Data
+    var width: Int { Int(fields[12]) }
+    var height: Int { Int(fields[13]) }
+    var stride: Int { Int(fields[14]) }
+    var format: MTLPixelFormat {
+        switch fields[15] {
+        case 3: return .b5g6r5Unorm
+        case 34: return .rgb10a2Unorm
+        case 39: return .rgba16Float
+        default: return .rgba8Unorm
+        }
+    }
+    static func receive(_ fd:Int32, width:Int, height:Int) -> [GuestLayer]? {
+        func readBytes(_ n:Int) -> Data? {
+            var bytes = Data(count:n)
+            let ok = bytes.withUnsafeMutableBytes { (buf:UnsafeMutableRawBufferPointer) -> Bool in
+                var pos=0
+                while pos<n {
+                    let count=Darwin.read(fd,buf.baseAddress!.advanced(by:pos),n-pos)
+                    if count<0 && errno==EINTR { continue }
+                    if count<=0 { return false }
+                    pos+=count
+                }
+                return true
+            }
+            return ok ? bytes:nil
+        }
+        func words(_ count:Int)->[UInt32]? {
+            readBytes(count*4)?.withUnsafeBytes { b in
+                (0..<count).map { b.loadUnaligned(fromByteOffset:4*$0,as:UInt32.self) }
+            }
+        }
+        guard let head=words(4), head[0]==0x444d3031, head[1]==width, head[2]==height, head[3]<=12 else { return nil }
+        var layers=[GuestLayer](), budget=128*1024*1024
+        for _ in 0..<head[3] {
+            guard let f=words(16) else { return nil }
+            let w=Int(f[12]),h=Int(f[13]),s=Int(f[14])
+            let bpp=f[15]==3 ? 2 : f[15]==39 ? 8:4
+            guard w<=8192,h<=8192,s>=w*bpp,s<=65536,s*h<=budget,Float(bitPattern:f[2]).isFinite,
+                  let data=readBytes(s*h) else {return nil}
+            budget-=s*h
+            if f[0]&1 != 0 || (w>0 && h>0) { layers.append(GuestLayer(fields:f,data:data)) }
+        }
+        return layers
+    }
+}
+
+final class LayerRenderer {
+    let device:MTLDevice
+    let pipeline:MTLRenderPipelineState
+    let queue:MTLCommandQueue
+    static let source="""
+    #include <metal_stdlib>
+    using namespace metal;
+    struct V {float4 position [[position]]; float2 uv;};
+    struct Layer {uint flags,colour;float opacity;uint pad;int4 dst,crop;uint4 size;};
+    vertex V vertexMain(uint id [[vertex_id]],constant Layer& l [[buffer(0)]],constant float2 &size [[buffer(1)]]) {
+        float2 p=float2(id&1,id>>1);
+        float2 xy=(float2(l.dst.xy)+p*float2(l.dst.zw))/size;
+        V out;
+        out.position=float4(xy.x*2-1,1-xy.y*2,0,1);
+        switch((l.flags>>2)&3){
+            case 1:p=float2(p.y,1-p.x);break;
+            case 2:p=1-p;break;
+            case 3:p=float2(1-p.y,p.x);break;
+        }
+        out.uv=float2(l.crop.xy)+p*float2(l.crop.zw);
+        return out;
+    }
+    fragment float4 fragmentMain(V v [[stage_in]],constant Layer& l [[buffer(0)]],texture2d<float> pixels [[texture(0)]]) {
+        constexpr sampler samplePixel(coord::pixel, address::clamp_to_edge,filter::linear);
+        float4 c=(l.flags&1) ? float4(as_type<uchar4>(l.colour))/255.0 : pixels.sample(samplePixel,v.uv);
+        if(l.flags&2)c.a=1;
+        return c*clamp(l.opacity,0.0f,1.0f);
+    }
+    """
+    init?(_ device:MTLDevice) {
+        self.device=device
+        guard let q=device.makeCommandQueue() else { return nil }
+        queue=q
+        do {
+            let lib=try device.makeLibrary(source:Self.source,options:nil)
+            let d=MTLRenderPipelineDescriptor()
+            d.vertexFunction=lib.makeFunction(name:"vertexMain")
+            d.fragmentFunction=lib.makeFunction(name:"fragmentMain")
+            let a=d.colorAttachments[0]!
+            a.pixelFormat = .bgra8Unorm
+            a.isBlendingEnabled=true
+            a.sourceRGBBlendFactor = .one
+            a.sourceAlphaBlendFactor = .one
+            a.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            pipeline=try device.makeRenderPipelineState(descriptor:d)
+        } catch { print(error);return nil }
+    }
+    func render(_ layers:[GuestLayer], size:SIMD2<Float>, target:MTLTexture, drawable:CAMetalDrawable?=nil, viewport:MTLViewport?=nil) -> MTLCommandBuffer? {
+        let d=MTLRenderPassDescriptor()
+        let out=d.colorAttachments[0]!
+        out.texture=target
+        out.clearColor=MTLClearColorMake(0,0,0,1)
+        out.loadAction = .clear
+        out.storeAction = .store
+        guard let cmd=queue.makeCommandBuffer(),let enc=cmd.makeRenderCommandEncoder(descriptor:d) else { return nil }
+        enc.setRenderPipelineState(pipeline)
+        if let viewport { enc.setViewport(viewport) }
+        var resolution=size
+        enc.setVertexBytes(&resolution,length:8,index:1)
+        for layer in layers {
+            let w=max(1,layer.width),h=max(1,layer.height)
+            let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:layer.format,width:w,height:h,mipmapped:false)
+            desc.storageMode = .shared
+            desc.usage = .shaderRead
+            guard let tex=device.makeTexture(descriptor:desc) else {continue}
+            if !layer.data.isEmpty {
+                layer.data.withUnsafeBytes { tex.replace(region:MTLRegionMake2D(0,0,w,h),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:layer.stride) }
+            }
+            enc.setFragmentTexture(tex,index:0)
+            layer.fields.withUnsafeBytes {
+                enc.setVertexBytes($0.baseAddress!,length:64,index:0)
+                enc.setFragmentBytes($0.baseAddress!,length:64,index:0)
+            }
+            enc.drawPrimitives(type:.triangleStrip,vertexStart:0,vertexCount:4)
+        }
+        enc.endEncoding()
+        if let drawable { cmd.present(drawable) }
+        cmd.commit()
+        return cmd
+    }
+}
+
+@MainActor final class MetalScreen: MTKView, NSWindowDelegate {
+    let renderer:LayerRenderer
+    let width:Int, height:Int
+    let directory:URL
+    var path:String { directory.appendingPathComponent("frame").path }
+    var panel:NSWindow?
+    var socketFD:Int32 = -1
+    var stopping=false
+    var captured=false
+    var touching=false
+    var track:Int32=1
+    var held=Set<Int32>()
+    var onClose:(()->Void)?
+    var frameData=[GuestLayer]()
+    private var count=0,first=0.0
+    var guestName=""
+    var pc:Bool {width>height}
+    var args:[String] {
+        ["-device","virtio-serial-device","-chardev","socket,id=video,path="+path+",server=on,wait=off",
+         "-device","virtserialport,chardev=video,name=darwinmony.frames"]
+    }
+    init?(desktop:Bool) {
+        guard let d=MTLCreateSystemDefaultDevice(), let r=LayerRenderer(d) else {return nil}
+        renderer=r
+        width=desktop ? 1600:720
+        height=desktop ? 1000:1440
+        directory=URL(fileURLWithPath:"/tmp/dm-"+UUID().uuidString)
+        do {try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])}
+        catch { return nil }
+        super.init(frame:.zero,device:d)
+        isPaused=true
+        enableSetNeedsDisplay=true
+        colorPixelFormat = .bgra8Unorm
+        clearColor=MTLClearColorMake(0,0,0,1)
+        preferredFramesPerSecond=120
+        (layer as? CAMetalLayer)?.maximumDrawableCount=3
+    }
+    required init(coder:NSCoder){fatalError()}
+    override var acceptsFirstResponder:Bool {true}
+    func launch(_ name:String,full:Bool) {
+        guestName=name
+        let rect=NSScreen.main?.visibleFrame.size ?? NSSize(width:1000,height:700)
+        let scale=min(1,(rect.height-105)/CGFloat(height),(rect.width-80)/CGFloat(width))
+        let size=NSSize(width:CGFloat(width)*scale,height:CGFloat(height)*scale)
+        let w=NSWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+        panel=w
+        w.isReleasedWhenClosed=false
+        w.title=name+" · Starting HarmonyOS"
+        w.backgroundColor = .black
+        w.contentView=self
+        w.contentAspectRatio=size
+        w.delegate=self
+        w.center()
+        w.makeKeyAndOrderFront(nil)
+        w.makeFirstResponder(self)
+        if full { w.toggleFullScreen(nil) }
+        connect(0)
+    }
+    func connect(_ attempt:Int) {
+        if stopping {return}
+        var a=sockaddr_un()
+        a.sun_family=sa_family_t(AF_UNIX)
+        let bytes=Array(path.utf8)+[UInt8(0)]
+        withUnsafeMutableBytes(of:&a.sun_path) { b in b.copyBytes(from:bytes) }
+        let fd=Darwin.socket(AF_UNIX,SOCK_STREAM,0)
+        let status=withUnsafePointer(to:&a){ p in
+            p.withMemoryRebound(to:sockaddr.self,capacity:1){Darwin.connect(fd,$0,socklen_t(MemoryLayout<sockaddr_un>.size))}
+        }
+        if status != 0 {
+            if fd>=0 {Darwin.close(fd)}
+            guard attempt<240 else {panel?.title="Display unavailable"; return}
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.05){[weak self] in self?.connect(attempt+1)}
+            return
+        }
+        var yes:Int32=1
+        setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,socklen_t(MemoryLayout<Int32>.size))
+        socketFD=fd
+        let w=width,h=height
+        DispatchQueue.global(qos:.userInteractive).async { [weak self] in
+            while let frame=GuestLayer.receive(fd,width:w,height:h) {
+                DispatchQueue.main.sync { self?.updateScreen(frame) }
+            }
+            DispatchQueue.main.sync {
+                self?.socketFD = -1
+                if self?.stopping==false {self?.panel?.title="Guest display disconnected"}
+            }
+            Darwin.close(fd)
+        }
+    }
+    func updateScreen(_ frame:[GuestLayer]){
+        guard !stopping else{return}
+        frameData=frame
+        needsDisplay=true
+    }
+    override func draw(_ dirtyRect:NSRect){
+        guard let drawable=currentDrawable else{return}
+        let cw=CGFloat(drawable.texture.width),ch=CGFloat(drawable.texture.height)
+        let ratio=min(cw/CGFloat(width),ch/CGFloat(height))
+        let dw=CGFloat(width)*ratio,dh=CGFloat(height)*ratio
+        guard renderer.render(frameData,size:SIMD2(Float(width),Float(height)),target:drawable.texture,drawable:drawable,
+            viewport:MTLViewport(originX:(cw-dw)*0.5,originY:(ch-dh)*0.5,width:dw,height:dh,znear:0,zfar:1)) != nil else{return}
+        if frameData.isEmpty {return}
+        let now=ProcessInfo.processInfo.systemUptime
+        if first==0 {first=now;panel?.title=guestName+" · Metal"}
+        count+=1
+        if now-first>=2 {
+            panel?.title=guestName+" · Metal · "+String(Int(Double(count)/(now-first)))+" FPS"+(captured ? " · ⌃⌥G to release":"")
+            count=0;first=now
+        }
+    }
+    func show(_ toggle:Bool){
+        panel?.makeKeyAndOrderFront(nil)
+        if toggle {panel?.toggleFullScreen(nil)}
+    }
+    func finish(){
+        releaseMouse()
+        stopping=true
+        if socketFD>=0 {shutdown(socketFD,SHUT_RDWR)}
+        panel?.delegate=nil
+        panel?.close()
+        panel=nil
+        try? FileManager.default.removeItem(at:directory)
+    }
+    func windowWillClose(_ n:Notification){releaseMouse();if !stopping {onClose?()}}
+    func windowDidResignKey(_ n:Notification){releaseMouse()}
+    func send(_ id:Int32,_ type:Int32=0,_ code:Int32=0,_ value:Int32=0) {
+        if socketFD<0{return}
+        [id,type,code,value].withUnsafeBytes{ _=Darwin.send(socketFD,$0.baseAddress!,16,MSG_DONTWAIT) }
+    }
+    func releaseMouse(){
+        if touching {send(0,3,57,-1);send(0,1,330,0);send(0);touching=false}
+        if captured {
+            for b:Int32 in [272,273,274] {send(3,1,b,0)}
+            send(3)
+            CGAssociateMouseAndMouseCursorPosition(1)
+            NSCursor.unhide()
+            captured=false
+            panel?.title=guestName+" · Metal"
+        }
+        for k in held {send(2,1,k,0)}
+        send(2);held.removeAll()
+    }
+    func touch(_ e:NSEvent,begin:Bool){
+        let p=convert(e.locationInWindow,from:nil)
+        let scale=min(bounds.width/CGFloat(width),bounds.height/CGFloat(height))
+        let x=(p.x-bounds.midX)/scale+CGFloat(width)/2
+        let y=(bounds.midY-p.y)/scale+CGFloat(height)/2
+        if begin {
+            if x<0 || y<0 || x>=CGFloat(width) || y>=CGFloat(height){return}
+            touching=true;track=(track+1)%65535
+            send(0,3,47,0);send(0,3,57,track);send(0,1,330,1)
+        }
+        if !touching {return}
+        let a=Int32(max(0,min(width-1,Int(x)))),b=Int32(max(0,min(height-1,Int(y))))
+        send(0,3,53,a);send(0,3,54,b);send(0,3,0,a);send(0,3,1,b);send(0)
+    }
+    override func mouseDown(with e:NSEvent){
+        if !pc {touch(e,begin:true);return}
+        if !captured {
+            captured=true
+            panel?.acceptsMouseMovedEvents=true
+            NSCursor.hide()
+            CGAssociateMouseAndMouseCursorPosition(0)
+            panel?.title=guestName+" · ⌃⌥G to release"
+            return
+        }
+        send(3,1,272,1);send(3)
+    }
+    override func mouseUp(with e:NSEvent){
+        if !pc {
+            if touching {send(0,3,47,0);send(0,3,57,-1);send(0,1,330,0);send(0);touching=false}
+        } else if captured {send(3,1,272,0);send(3)}
+    }
+    override func mouseMoved(with e:NSEvent){
+        if captured {send(3,2,0,Int32(e.deltaX.rounded()));send(3,2,1,Int32(e.deltaY.rounded()));send(3)}
+    }
+    override func mouseDragged(with e:NSEvent){if pc {mouseMoved(with:e)}else{touch(e,begin:false)}}
+    override func rightMouseDragged(with e:NSEvent){mouseMoved(with:e)}
+    override func rightMouseDown(with e:NSEvent){if captured {send(3,1,273,1);send(3)}}
+    override func rightMouseUp(with e:NSEvent){if captured {send(3,1,273,0);send(3)}}
+    override func scrollWheel(with e:NSEvent){if captured {send(3,2,8,Int32(e.scrollingDeltaY.sign == .minus ? -1:1));send(3)}}
+    static let keys:[UInt16:Int32]=[0:30,1:31,2:32,3:33,4:35,5:34,6:44,7:45,8:46,9:47,11:48,12:16,13:17,14:18,15:19,16:21,17:20,18:2,19:3,20:4,21:5,22:7,23:6,24:13,25:10,26:8,27:12,28:9,29:11,30:27,31:24,32:22,33:26,34:23,35:25,36:28,37:38,38:36,39:40,40:37,41:39,42:43,43:51,44:53,45:49,46:50,47:52,48:15,49:57,50:41,51:14,53:1,123:105,124:106,125:108,126:103]
+    override func keyDown(with e:NSEvent) {
+        if e.keyCode==5 && e.modifierFlags.contains([.control,.option]) {releaseMouse();return}
+        if let k=Self.keys[e.keyCode] {held.insert(k);send(2,1,k,e.isARepeat ? 2:1);send(2)}
+    }
+    override func keyUp(with e:NSEvent){
+        if let k=Self.keys[e.keyCode],held.remove(k) != nil {send(2,1,k,0);send(2)}
+    }
+    override func flagsChanged(with e:NSEvent){
+        for (flag,k):(NSEvent.ModifierFlags,Int32) in [(.shift,42),(.option,56),(.control,29)] {
+            let active=e.modifierFlags.contains(flag)
+            if active != held.contains(k) {
+                if active {held.insert(k)}else{held.remove(k)}
+                send(2,1,k,active ? 1:0);send(2)
+            }
+        }
+    }
+}

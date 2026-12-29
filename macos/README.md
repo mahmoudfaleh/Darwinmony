@@ -1,10 +1,10 @@
 # Darwinmony for Apple silicon
 
-The Mac app starts with an empty library. Connect the Files drive and open Darwinmony in Applications. Select **+** or **Command-N**, name your VM, choose Phone or Desktop, set memory and storage and click **Create**. Play starts a local QEMU window. No Android device is needed for this path.
+The Mac app starts with an empty library. Connect the Files drive and open Darwinmony in Applications. Select **+** or **Command-N**, name your VM, choose Phone or Desktop, set memory and storage and click **Create**. Play starts a local VM in a Metal window. No Android device is needed for this path.
 
 - **Phone** uses the Pura 70 Pro+ 7.0.0.107 firmware at 720 × 1440.
 - **Desktop** uses the MateBook Pro 7.0.0.105 firmware at 1600 × 1000.
-- Select **Full Screen** to start in full screen. In the guest window press **Control-Option-G** to release the mouse and **Command-F** to toggle full screen. Use **Stop** in the library before ejecting Files. Stop requests a disk sync and powers off the VM. Save work first.
+- Select **Full Screen** to start in full screen. In the guest window press **Control-Option-G** to release the mouse and **Control-Command-F** to toggle full screen. Click inside Desktop to capture the mouse. Click or drag on Phone to send touch input. Use **Stop** in the library before ejecting Files. Stop requests a disk sync and powers off the VM. Save work first.
 - Each machine has four virtual CPUs. The default allocation on this Mac is 6 GiB of memory and a 48 GiB disk. The disk grows with use. Allow memory for macOS and other VMs when running more than one.
 - **Android Device** is an optional separate USB viewer. It requires an Android device supported by upstream Droidmony with USB debugging approved. Left Option releases its captured mouse.
 
@@ -14,7 +14,7 @@ Keep the entire /Volumes/Files/Droidmony folder together. Images/Pura-107.qcow2 
 
 ## How local startup works
 
-QEMU runs an Alpine Linux ARM64 kernel through Apple's Hypervisor framework. Inside the VM, the upstream msh runtime starts the adjusted HarmonyOS userspace from a growing ext4 filesystem. The port connects the display protocol to virtio-gpu using shared buffers, software composition and Mesa Lavapipe. Graphics run on CPU. The VM has no network, audio device, or access to Mac files outside its virtual disk. This is experimental and does not boot Huawei's hardware kernel.
+QEMU runs an Alpine Linux ARM64 kernel through Apple's Hypervisor framework. Inside the VM, the upstream msh runtime starts the adjusted HarmonyOS userspace from a growing ext4 filesystem. Mesa Lavapipe executes guest Vulkan commands on CPU. A private virtio serial connection transfers layers to the Mac. A Metal shader on the Mac GPU handles scaling, clipping, rotation, blending and presentation. Guest timing targets 120 Hz. Actual frame rates depend on the guest, transport and connected display. If Metal is unavailable the app can fall back to the QEMU Cocoa framebuffer at 60 Hz with Control-Option-G and Command-F shortcuts. The VM has no network, audio device, or access to Mac files outside its virtual disk. This is experimental and does not boot Huawei's hardware kernel.
 
 ## Building
 
@@ -49,7 +49,18 @@ python3 macos/boot-test.py phone --diagnostic --seconds 540 --output /Volumes/Fi
 python3 macos/boot-test.py desktop --diagnostic --seconds 540 --output /Volumes/Files/Droidmony/Build/check-desktop
 ```
 
-Inspect serial.log and display.ppm. A working framebuffer or an init message alone does not establish that a user can interact with HarmonyOS.
+The commands above use the framebuffer fallback. To check the same Metal composition path as the app, build the capture utility and run against a fresh test folder.
+
+```sh
+swiftc -O -parse-as-library macos/MetalScreen.swift macos/MetalProbe.swift -o build/MetalProbe
+python3 macos/boot-test.py phone --diagnostic --seconds 1800 --metal-probe build/MetalProbe --output /Volumes/Files/Droidmony/Build/phone-metal
+```
+
+Inspect serial.log and either metal.png or display.ppm. The Metal probe samples frames offscreen. Its counters measure submissions, not visible refresh rate. A working framebuffer or an init message alone does not establish that a user can interact with HarmonyOS.
+
+## Verification on Apple M4
+
+The upstream suite passed 53 tests. Both recovery shells ran locally. Guest ARM64 smoke tests verified both framebuffer resolutions and a separate Vulkan probe produced a red test frame. Metal readback tests verify channel order, padded rows, rotation, cropping and overlay composition. A transport test sent 60 synthetic frames at each size and returned an input event. Full interactive startup and sustained 120 FPS remain unverified.
 
 ## Credits
 

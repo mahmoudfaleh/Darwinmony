@@ -1,0 +1,66 @@
+// Private virtio stream. Only visible rows and a small layer description cross
+// the VM boundary. Never expose the VM's address space to the viewer.
+#include <linux/input.h>
+#include <pthread.h>
+#include <errno.h>
+#include <signal.h>
+static int port=-1;
+static bool send_all(const void*src,size_t n){
+    const char *p=src;
+    while(n){
+        ssize_t w=write(port,p,n);
+        if(w<0&&errno==EINTR)continue;
+        if(w<=0)return false;
+        n-=w;p+=w;
+    }
+    return true;
+}
+static bool transmit(DMsg*m){
+    u32 header[]={0x444d3031,width,height,m->n};
+    if(!send_all(header,sizeof header))return false;
+    for(unsigned i=0;i<m->n;i++){
+        DLayer *l=m->l+i;
+        Buffer*b=(l->flags&1)?NULL:lookup(l->ino);
+        if(b&&!b->ino)b=NULL;
+        u32 desc[16]={l->flags,l->color,0,0};
+        memcpy(desc+2,&l->alpha,4);
+        memcpy(desc+4,l->dst,16);
+        memcpy(desc+8,l->crop,16);
+        if(b){desc[12]=b->w;desc[13]=b->h;desc[14]=b->stride;desc[15]=b->format;}
+        if(!send_all(desc,sizeof desc))return false;
+        if(b&&!send_all(b->data,(size_t)b->stride*b->h))return false;
+    }
+    return true;
+}
+static void *controls(void *arg){
+    int f[4];
+    for(int i=0;i<4;i++){
+        char path[60];
+        snprintf(path,sizeof path,"/root/dev/input/event%d",i);
+        f[i]=open(path,O_RDWR|O_NONBLOCK);
+    }
+    for(;;){
+        int32_t command[4];
+        size_t pos=0;
+        while(pos<sizeof command){
+            ssize_t n=read(port,((char*)command)+pos,sizeof command-pos);
+            if(n<0&&errno==EINTR)continue;
+            if(n<=0)return NULL;
+            pos+=n;
+        }
+        int index=command[0];
+        if(index<0||index>3||f[index]<0)continue;
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC,&t);
+        struct input_event e={{t.tv_sec,t.tv_nsec/1000},command[1],command[2],command[3]};
+        if(write(f[index],&e,sizeof e)<0&&errno!=EAGAIN)perror("input");
+    }
+}
+static void start_port(void){
+    port=open("/dev/vport0p1",O_RDWR|O_CLOEXEC);
+    if(port<0)return;
+    signal(SIGPIPE,SIG_IGN);
+    pthread_t thread;
+    pthread_create(&thread,NULL,controls,NULL);
+    puts("Metal stream connected");
+}

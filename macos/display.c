@@ -119,6 +119,8 @@ static void paint(DLayer *l) {
         }
     }
 }
+#include "metal.h"
+static int hz=60;
 static int serve(int s) {
     DMsg m={};
     struct iovec io={&m,sizeof m};
@@ -137,12 +139,19 @@ static int serve(int s) {
     if(n<(ssize_t)D_HEAD) return 0;
     switch(m.type){
     case D_DISPLAY:
-        composer=s;m.type=D_HELLO;m.w=width;m.h=height;m.hz=60;m.dpi=width>height?160:320;
+        composer=s;m.type=D_HELLO;m.w=width;m.h=height;m.hz=hz;m.dpi=width>height?160:320;
         reply(s,&m,-1);printf("Display connected %dx%d\n",width,height);break;
     case D_ALLOC:case D_PLAIN:allocate(s,&m);break;
     case D_FREE:release(lookup(m.seq));break;
+    case D_POWER:case D_LIGHT:break; /* Panel state notifications share the composer socket. */
     case D_SHOW:
         if(m.n>D_MAXL || n<(ssize_t)(D_HEAD+m.n*sizeof(DLayer)))return 0;
+        if(port>=0){
+            if(!transmit(&m)){perror("Metal stream");exit(1);}
+            static int sent;
+            if(!sent++)puts("First Metal submission");
+            m.type=D_DONE;reply(s,&m,-1);break;
+        }
         memset(pixels,0,bytes);
         for(unsigned i=0;i<m.n;i++)paint(&m.l[i]);
         if(pwrite(fb,pixels,bytes,0)!=(ssize_t)bytes)perror("scanout");
@@ -170,6 +179,11 @@ int main(int argc,char **argv){
         printf("Framebuffer readback passed %dx%d\n",width,height);
         return 0;
     }
+    if(argc==2&&!strcmp(argv[1],"metal")){
+        start_port();
+        if(port<0){perror("Metal port");return 1;}
+        hz=120;
+    }
     u64 magic=0;
     int arena=open("/run/arena",O_RDONLY);
     if(read(arena,&magic,8)!=8||!magic)return 1;
@@ -186,9 +200,11 @@ int main(int argc,char **argv){
         u64 now=clock_ns();
         if(now>=next){
             if(composer>=0){DMsg beat={.type=D_VSYNC,.seq=now};reply(composer,&beat,-1);}
-            next=now+16666667;
+            u64 interval=1000000000/hz;
+            next=(now-next>interval)?now+interval:next+interval;
         }
-        if(poll(clients,count,(next-now+999999)/1000000)<=0)continue;
+        struct timespec wait={0,(long)(next-now)};
+        if(ppoll(clients,count,&wait,NULL)<=0)continue;
         for(int i=count-1;i>=1;i--)if(clients[i].revents && !serve(clients[i].fd)){
             if(composer==clients[i].fd)composer=-1;
             close(clients[i].fd);clients[i]=clients[--count];

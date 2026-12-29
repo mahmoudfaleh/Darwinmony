@@ -12,7 +12,7 @@ fail() { echo "ERROR $*"; finish; }
 cmd=$(busybox cat /proc/cmdline)
 profile=phone
 case "$cmd" in *profile=desktop*) profile=desktop;; esac
-echo "Droidmony / $profile"
+echo "Darwinmony / $profile"
 busybox insmod /virtio_mmio.ko || fail virtio
 case "$cmd" in
   *container=1*|*graphics=1*)
@@ -75,8 +75,13 @@ if [ -x /root/system/bin/init ]; then
     echo UTC >/root/dev/msh/zone
     echo 180 >/root/dev/msh/brightness
     if [ -e /dev/fb0 ]; then
-        /display &
-        sh /input.sh && /input &
+        sh /input.sh || fail input
+        if [ -e /dev/vport0p1 ]; then
+            /display metal &
+        else
+            /display &
+            /input &
+        fi
     fi
     busybox cp /composer.so /root/vendor/lib64/libdisplay_composer_vdi_impl.z.so
     busybox cp /gralloc.so /root/vendor/lib64/passthrough/indirect/libdisplay_buffer_vdi_impl.z.so

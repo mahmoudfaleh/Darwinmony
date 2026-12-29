@@ -4,7 +4,7 @@
 
 [Mac app, build instructions and test results](macos/README.md)
 
-This fork adds a SwiftUI VM library, local Apple silicon boot experiments for HarmonyOS Phone and Desktop, and an optional Android viewer. The local display uses software Vulkan. See the Mac notes for tested milestones and limitations. The original Android project follows below. Warning this is vibe coded and with no warranty or guarantee of support, this project my be discontinued at anytime, you have been warned
+This fork adds a SwiftUI VM library, local Apple silicon boot experiments for HarmonyOS Phone and Desktop, and an optional Android viewer. The local display uses Metal composition and software Vulkan inside the VM. See the Mac notes for tested milestones and limitations. The original Android project follows below. Warning this is vibe coded and with no warranty or guarantee of support, this project my be discontinued at anytime, you have been warned
 
 ---
 
