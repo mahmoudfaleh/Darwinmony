@@ -11,12 +11,12 @@
     <string name="next">التالي</string>
     <string name="create_a_container">إنشاء حاوية</string>
     <string name="done">تم</string>
-    <string name="welcome_to_droidmony">مرحبًا بك في Droidmony</string>
+    <string name="welcome_to_droidmony">مرحبًا بك في Malemony</string>
     <string name="requirements">المتطلبات</string>
     <string name="what_it_takes_to_run">ما يلزم لتشغيل HarmonyOS.</string>
     <string name="chip">المعالج</string>
     <!-- %1$s: name of the chip -->
-    <string name="needs_adreno_or_mali">%1$s · يتطلب معالج رسوميات Adreno أو Mali</string>
+    <string name="needs_adreno_or_mali">%1$s · Adreno / Mali / Immortalis / Maleoon 920A</string>
     <!-- %1$s: version of Android -->
     <string name="needs_12_or_newer">%1$s · يتطلب 12 أو أحدث</string>
     <string name="kernel">النواة</string>
@@ -27,10 +27,11 @@
     <string name="free_space">المساحة المتاحة</string>
     <!-- %1$s: free space, like 20 GB; %2$s: space that is needed -->
     <string name="needs">%1$s · المطلوب %2$s</string>
-    <string name="only_adreno_and_mali_are_supported">لا يستطيع HarmonyOS رسم شاشته إلا على معالجات الرسوميات Adreno (Snapdragon) ومعالجات Mali أو Immortalis الأحدث، بدءًا من Mali-G310 وG610 وG710.</string>
+    <string name="only_adreno_and_mali_are_supported">لم يتم اكتشاف معالج رسوميات متوافق. يدعم Malemony معالجات Adreno وMali الحديثة وImmortalis ويختبر دعم Maleoon 920A.</string>
+    <string name="maleoon_experimental">دعم Maleoon تجريبي. نجح عرض إطارات الاختبار، لكن قد يتوقف HarmonyOS أثناء التشغيل أو يعرض شاشة فارغة.</string>
     <string name="linux_4_19_or_newer">مطلوب Linux 4.19 أو أحدث.</string>
     <string name="not_enough_memory">الذاكرة غير كافية</string>
-    <string name="memory_too_low">يلزم توفر 6 GB من الذاكرة على الأقل. في الأجهزة ذات الذاكرة الأقل، يغلق Android تطبيق Droidmony أثناء تشغيل HarmonyOS.</string>
+    <string name="memory_too_low">يلزم توفر 6 GB من الذاكرة على الأقل. في الأجهزة ذات الذاكرة الأقل، يغلق Android تطبيق Malemony أثناء تشغيل HarmonyOS.</string>
     <string name="memory_tight">ذاكرة 6 GB محدودة لتشغيل HarmonyOS، وقد يغلقه Android عند الضغط. يُنصح بـ 8 GB أو أكثر.</string>
     <!-- %1$s: a size, like 7 GB -->
     <string name="creating_a_container_takes_make">إنشاء الحاوية يتطلب %1$s. وفّر بعض المساحة أولًا.</string>
@@ -38,13 +39,13 @@
     <string name="android_stops_apps_to_save">يوقف Android التطبيقات لتوفير الطاقة، فينتهي HarmonyOS عند إطفاء الشاشة أو أثناء استخدام تطبيق آخر.</string>
     <string name="no_limit">بلا قيود</string>
     <string name="limited">مقيّد</string>
-    <string name="android_leaves_droidmony_running">يُبقي Android تطبيق Droidmony قيد التشغيل.</string>
+    <string name="android_leaves_droidmony_running">يُبقي Android تطبيق Malemony قيد التشغيل.</string>
     <string name="tap_lift_the_limit_and">اضغط على «ارفع القيد» ثم اختر «سماح».</string>
     <string name="samsungs_own_setting">إعداد Samsung الخاص</string>
     <string name="xiaomis_own_setting">إعداد Xiaomi الخاص</string>
     <string name="lift_the_limit_on_processes">ارفع القيد عن العمليات</string>
     <string name="android_allows_32_child_processes">يسمح Android بـ 32 عملية فرعية لجميع التطبيقات معًا، بينما يحتاج HarmonyOS لأكثر من 100 ويتم إنهاؤه عند تجاوزها.</string>
-    <string name="what_droidmony_may_use">ما قد يستخدمه Droidmony</string>
+    <string name="what_droidmony_may_use">ما قد يستخدمه Malemony</string>
     <string name="all_of_it_can_be">يمكن تجاهلها جميعًا وتعديلها لاحقًا من الإعدادات.</string>
     <string name="notifications">الإشعارات</string>
     <string name="progress_of_a_download_and">تقدم التنزيل، وحالة الحاوية قيد التشغيل</string>
@@ -60,9 +61,9 @@
     <string name="limit_on_processes">قيد العمليات</string>
     <string name="create_one_later">إنشاء واحدة لاحقًا</string>
     <string name="never_auto_sleeping_apps">التطبيقات التي لا تدخل وضع السكون تلقائيًا</string>
-    <string name="add_droidmony_to_the_list">أضف Droidmony إلى القائمة</string>
+    <string name="add_droidmony_to_the_list">أضف Malemony إلى القائمة</string>
     <string name="background_autostart">التشغيل التلقائي في الخلفية</string>
-    <string name="switch_it_on_for_droidmony">فعّله لـ Droidmony</string>
+    <string name="switch_it_on_for_droidmony">فعّله لـ Malemony</string>
     <string name="disable_child_process_restrictions">تعطيل قيود العمليات الفرعية</string>
     <string name="harmonyos_can_start_all_its">يمكن لـ HarmonyOS تشغيل جميع عملياته.</string>
     <string name="androids_settings_have_no_switch">لا تحتوي إعدادات Android على مفتاح لذلك هنا، ويتطلب الأمر كمبيوتر مزودًا بـ adb.</string>
@@ -246,11 +247,11 @@
     <string name="the_same_app_is_there">التطبيق نفسه موجود بتوقيع مختلف؛ أزل تثبيته أولًا.</string>
     <string name="android_has_too_little_free">المساحة الحرة في Android قليلة جدًا. وفّر 200 MB على الأقل ثم حاول مجددًا.</string>
     <string name="a_file_the_container_needs">ملف تحتاجه الحاوية مفقود.</string>
-    <string name="the_files_droidmony_brings_cannot">تعذّر قراءة الملفات المرفقة مع Droidmony. أعد تثبيت Droidmony.</string>
+    <string name="the_files_droidmony_brings_cannot">تعذّر قراءة الملفات المرفقة مع Malemony. أعد تثبيت Malemony.</string>
     <string name="an_error_came_up_during">حدث خطأ أثناء الترقية.</string>
-    <string name="droidmony_needs_an_update">يحتاج Droidmony إلى تحديث</string>
+    <string name="droidmony_needs_an_update">يحتاج Malemony إلى تحديث</string>
     <!-- %1$s: version of Droidmony the container was used with; %2$s: version of Droidmony that is installed -->
-    <string name="this_container_was_used_with">استُخدمت هذه الحاوية مع Droidmony %1$s، ولا يمكن للإصدار المثبت حاليًا (%2$s) تشغيلها.\n\nحدّث Droidmony إلى %1$s أو أحدث، ثم أعد تشغيلها.</string>
+    <string name="this_container_was_used_with">استُخدمت هذه الحاوية مع Malemony %1$s، ولا يمكن للإصدار المثبت حاليًا (%2$s) تشغيلها.\n\nحدّث Malemony إلى %1$s أو أحدث، ثم أعد تشغيلها.</string>
     <string name="the_container_could_not_be">تعذّرت ترقية الحاوية</string>
     <string name="harmonyos_was_not_started_its">لم يبدأ تشغيل HarmonyOS، ولا تزال تطبيقاته وبياناته محفوظة.\n\nيبدأ «إعادة المحاولة» الترقية من البداية.</string>
     <string name="making_containers">إنشاء الحاويات</string>
@@ -338,13 +339,13 @@
     <string name="film">سينمائي</string>
     <string name="not_recorded">غير مسجّل</string>
     <string name="state">الحالة</string>
-    <string name="update_droidmony_to_start_this">حدّث Droidmony لتشغيل هذه الحاوية.</string>
-    <string name="the_next_start_upgrades_the">يقوم التشغيل التالي بترقية ملفات النظام لتتوافق مع إصدار Droidmony المثبت حاليًا، وتبقى التطبيقات والبيانات كما هي.</string>
+    <string name="update_droidmony_to_start_this">حدّث Malemony لتشغيل هذه الحاوية.</string>
+    <string name="the_next_start_upgrades_the">يقوم التشغيل التالي بترقية ملفات النظام لتتوافق مع إصدار Malemony المثبت حاليًا، وتبقى التطبيقات والبيانات كما هي.</string>
     <string name="system_files">ملفات النظام</string>
-    <string name="from_a_newer_droidmony">من إصدار أحدث من Droidmony</string>
+    <string name="from_a_newer_droidmony">من إصدار أحدث من Malemony</string>
     <string name="upgrade_waiting">بانتظار الترقية</string>
     <string name="up_to_date">محدّث</string>
-    <string name="for_droidmony">لـ Droidmony</string>
+    <string name="for_droidmony">لـ Malemony</string>
     <string name="format_of_the_container">تنسيق الحاوية</string>
     <!-- %1$s: a number -->
     <string name="version">الإصدار %1$s</string>
@@ -354,7 +355,7 @@
     <string name="time">الوقت</string>
     <string name="creation">الإنشاء</string>
     <string name="created">تاريخ الإنشاء</string>
-    <string name="droidmony_at_that_time">إصدار Droidmony وقتها</string>
+    <string name="droidmony_at_that_time">إصدار Malemony وقتها</string>
     <string name="made_by">أُنشئت بواسطة</string>
     <string name="package_file">ملف الحزمة</string>
     <!-- %1$s: name of the other container -->
@@ -383,7 +384,7 @@
     <string name="added">مضافة</string>
     <string name="all">الكل</string>
     <string name="none">لا شيء</string>
-    <string name="packages_without_a_signature_work">الحزم غير الموقّعة تعمل أيضًا؛ إذ يوقّعها Droidmony قبل تثبيتها.</string>
+    <string name="packages_without_a_signature_work">الحزم غير الموقّعة تعمل أيضًا؛ إذ يوقّعها Malemony قبل تثبيتها.</string>
 
     <!-- ==== Files ==== -->
 
@@ -441,7 +442,7 @@
     <string name="errors">أخطاء</string>
     <string name="no_crash_reports">لا توجد تقارير أعطال</string>
     <string name="the_log_is_empty">السجل فارغ</string>
-    <string name="harmonyos_log_is_kept_when">يُحتفظ بسجل HarmonyOS عند إيقافه من Droidmony، وللاحتفاظ به بعد الأعطال أيضًا اختر «تسجيل سجل HarmonyOS دائمًا» من القائمة.</string>
+    <string name="harmonyos_log_is_kept_when">يُحتفظ بسجل HarmonyOS عند إيقافه من Malemony، وللاحتفاظ به بعد الأعطال أيضًا اختر «تسجيل سجل HarmonyOS دائمًا» من القائمة.</string>
 
     <!-- ==== Network ==== -->
 
@@ -552,7 +553,7 @@
     <string name="shizuku_not_installed">غير مثبّت</string>
     <string name="shizuku_not_running">غير قيد التشغيل</string>
     <string name="all_in_androids_settings">الكل في إعدادات Android</string>
-    <string name="about_droidmony">حول Droidmony</string>
+    <string name="about_droidmony">حول Malemony</string>
     <string name="runs_harmonyos_own_programs_as">يشغّل برامج HarmonyOS الأصلية كعمليات عادية لتطبيق Android؛ دون آلة افتراضية ودون root. الـ firmware خاص بـ HUAWEI وليس جزءًا من التطبيق، والتطبيق غير مطوّر أو معتمد من HUAWEI.</string>
     <string name="licenses">التراخيص</string>
     <string name="go_through_the_setup_again">إعادة خطوات الإعداد</string>
@@ -561,15 +562,15 @@
 
     <string name="read_it">اقرأه</string>
     <string name="source_code">الشيفرة المصدرية</string>
-    <string name="license_droidmony">Droidmony برمجية مفتوحة المصدر صادرة بموجب رخصة GNU Affero General Public License v3.0. يمكنك استخدامها وتعديلها ومشاركتها وفق شروط تلك الرخصة، وتأتي دون أي ضمان.</string>
+    <string name="license_droidmony">Malemony برمجية مفتوحة المصدر صادرة بموجب رخصة GNU Affero General Public License v3.0. يمكنك استخدامها وتعديلها ومشاركتها وفق شروط تلك الرخصة، وتأتي دون أي ضمان.</string>
     <string name="licenses_inside_the_app">داخل التطبيق</string>
-    <string name="license_mesa">Turnip وzink وEGL وOpenGL ES: تعريفات GPU، معدّلة لصالح Droidmony</string>
-    <string name="license_openharmony_huks">مخزن المفاتيح، معدّل لصالح Droidmony</string>
-    <string name="license_openharmony_drivers_peripheral">رمز PIN ومصادقة المستخدم، معدّلة لصالح Droidmony</string>
+    <string name="license_mesa">Turnip وzink وEGL وOpenGL ES: تعريفات GPU، معدّلة لصالح Malemony</string>
+    <string name="license_openharmony_huks">مخزن المفاتيح، معدّل لصالح Malemony</string>
+    <string name="license_openharmony_drivers_peripheral">رمز PIN ومصادقة المستخدم، معدّلة لصالح Malemony</string>
     <string name="license_openharmony_drivers_interface">كيفية استدعاء HarmonyOS لتعريفاته، مع ترويسات تعريف الصوت</string>
     <string name="license_openharmony_hdf_core">إطار التعريفات والأداة التي تكتب استدعاءاتها</string>
     <string name="license_openharmony_c_utils_hilog">ترويسات</string>
-    <string name="license_openharmony_multimodalinput">إعدادات سرعة حركة المؤشر، معدّلة لصالح Droidmony</string>
+    <string name="license_openharmony_multimodalinput">إعدادات سرعة حركة المؤشر، معدّلة لصالح Malemony</string>
     <string name="license_bounds_checking_function">ترويسات</string>
     <string name="license_llvm_libc_compiler_rt">مكتبة ++C وما يضيفه المصرّف</string>
     <string name="license_libstdc">مكتبة ++C التي بُنيت عليها Mesa</string>
@@ -602,7 +603,7 @@
     <string name="try_again_report">إعادة المحاولة</string>
     <string name="upgrading_the_container">جارٍ ترقية الحاوية</string>
     <!-- %1$s: version of Droidmony -->
-    <string name="harmonyos_system_files_are_being">يتم تحديث ملفات نظام HarmonyOS لتتوافق مع Droidmony %1$s، وتبقى التطبيقات والبيانات كما هي.\n\nسيبدأ HarmonyOS تلقائيًا بعد ذلك.</string>
+    <string name="harmonyos_system_files_are_being">يتم تحديث ملفات نظام HarmonyOS لتتوافق مع Malemony %1$s، وتبقى التطبيقات والبيانات كما هي.\n\nسيبدأ HarmonyOS تلقائيًا بعد ذلك.</string>
     <!-- %1$s: files in all; %2$s: files done -->
     <plurals name="of_files">
         <item quantity="one">%2$s من %1$s ملف</item>
@@ -629,7 +630,7 @@
     <!-- %1$s: what the system said -->
     <string name="that_did_not_work">لم ينجح ذلك: %1$s</string>
     <string name="deleting_recovery">جارٍ الحذف…</string>
-    <string name="droidmony_recovery">استرداد Droidmony</string>
+    <string name="droidmony_recovery">استرداد Malemony</string>
 
     <string name="pip_short">نافذة مصغّرة</string>
     <string name="picture_in_picture">نافذة ضمن النافذة</string>

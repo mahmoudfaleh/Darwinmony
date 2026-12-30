@@ -11,18 +11,19 @@
     <string name="next">下一步</string>
     <string name="create_a_container">创建容器</string>
     <string name="done">完成</string>
-    <string name="welcome_to_droidmony">欢迎使用Droidmony</string>
+    <string name="welcome_to_droidmony">欢迎使用Malemony</string>
     <string name="requirements">运行要求</string>
     <string name="what_it_takes_to_run">运行HarmonyOS需要满足以下条件。</string>
     <string name="chip">芯片</string>
-    <string name="needs_adreno_or_mali">%1$s（需要：Adreno或Mali GPU）</string>
+    <string name="needs_adreno_or_mali">%1$s · Adreno / Mali / Immortalis / Maleoon 920A</string>
     <string name="needs_12_or_newer">%1$s（需要：12或更高版本）</string>
     <string name="kernel">内核</string>
     <string name="needs_4_19_or_newer">%1$s（需要：4.19或更高版本）</string>
     <string name="needs_6_gb_or_more">%1$s（需要：6 GB或更高）</string>
     <string name="free_space">可用空间</string>
     <string name="needs">%1$s（需要：至少%2$s）</string>
-    <string name="only_adreno_and_mali_are_supported">只有Adreno（Snapdragon）以及Mali-G310、G610、G710及更新的Mali、Immortalis GPU才能显示HarmonyOS的画面。</string>
+    <string name="only_adreno_and_mali_are_supported">未检测到兼容的 GPU。支持 Adreno、较新的 Mali 和 Immortalis，并试验性支持 Maleoon 920A。</string>
+    <string name="maleoon_experimental">Maleoon 支持处于实验阶段。测试画面可显示，但 HarmonyOS 可能在启动时停止或显示黑屏。</string>
     <string name="linux_4_19_or_newer">需要4.19或更高版本的内核。</string>
     <string name="not_enough_memory">内存不足</string>
     <string name="memory_too_low">至少需要6 GB内存。内存低于此容量的设备在启动HarmonyOS时会被Android强制结束。</string>
@@ -38,8 +39,8 @@
     <string name="xiaomis_own_setting">小米特有的设置</string>
     <string name="lift_the_limit_on_processes">解除进程数限制</string>
     <string name="android_allows_32_child_processes">Android将所有应用的子进程总数限制为32个。HarmonyOS需要100个以上，因此有限制时会中途退出。</string>
-    <string name="what_droidmony_may_use">授予Droidmony的权限</string>
-    <string name="all_of_it_can_be">不授予这些权限，HarmonyOS也能启动。之后可以在Droidmony的设置中更改。</string>
+    <string name="what_droidmony_may_use">授予Malemony的权限</string>
+    <string name="all_of_it_can_be">不授予这些权限，HarmonyOS也能启动。之后可以在Malemony的设置中更改。</string>
     <string name="notifications">通知</string>
     <string name="progress_of_a_download_and">显示下载进度和正在运行的容器</string>
     <string name="camera_and_microphone">相机和麦克风</string>
@@ -54,9 +55,9 @@
     <string name="limit_on_processes">进程数限制</string>
     <string name="create_one_later">稍后创建</string>
     <string name="never_auto_sleeping_apps">从不自动休眠的应用</string>
-    <string name="add_droidmony_to_the_list">将Droidmony添加到列表</string>
+    <string name="add_droidmony_to_the_list">将Malemony添加到列表</string>
     <string name="background_autostart">后台自启动</string>
-    <string name="switch_it_on_for_droidmony">在列表中打开Droidmony</string>
+    <string name="switch_it_on_for_droidmony">在列表中打开Malemony</string>
     <string name="disable_child_process_restrictions">停用子进程限制</string>
     <string name="harmonyos_can_start_all_its">HarmonyOS可以启动所需的全部进程。</string>
     <string name="androids_settings_have_no_switch">Android设置中没有相应的开关，需要在电脑上用adb更改。</string>
@@ -224,10 +225,10 @@
     <string name="the_same_app_is_there">已安装签名不同的同一应用。请先卸载。</string>
     <string name="android_has_too_little_free">Android的可用空间不足。请先释放至少200 MB空间，然后重试。</string>
     <string name="a_file_the_container_needs">找不到容器所需的文件。</string>
-    <string name="the_files_droidmony_brings_cannot">无法读取Droidmony自带的更新文件。请重新安装Droidmony。</string>
+    <string name="the_files_droidmony_brings_cannot">无法读取Malemony自带的更新文件。请重新安装Malemony。</string>
     <string name="an_error_came_up_during">更新过程中发生错误。</string>
-    <string name="droidmony_needs_an_update">需要更新Droidmony</string>
-    <string name="this_container_was_used_with">此容器曾由Droidmony %1$s使用，当前的Droidmony %2$s无法启动它。\n\n请将Droidmony更新到%1$s或更高版本，然后重新启动。</string>
+    <string name="droidmony_needs_an_update">需要更新Malemony</string>
+    <string name="this_container_was_used_with">此容器曾由Malemony %1$s使用，当前的Malemony %2$s无法启动它。\n\n请将Malemony更新到%1$s或更高版本，然后重新启动。</string>
     <string name="the_container_could_not_be">容器更新失败</string>
     <string name="harmonyos_was_not_started_its">HarmonyOS没有启动。应用和数据仍完整保留。\n\n点按“重试”，将重新开始更新。</string>
     <string name="making_containers">创建容器</string>
@@ -331,13 +332,13 @@
     <string name="film">胶片</string>
     <string name="not_recorded">没有记录</string>
     <string name="state">状态</string>
-    <string name="update_droidmony_to_start_this">更新Droidmony后，即可启动此容器。</string>
-    <string name="the_next_start_upgrades_the">下次启动时，系统文件会更新到与当前Droidmony一致。应用和数据保持不变。</string>
+    <string name="update_droidmony_to_start_this">更新Malemony后，即可启动此容器。</string>
+    <string name="the_next_start_upgrades_the">下次启动时，系统文件会更新到与当前Malemony一致。应用和数据保持不变。</string>
     <string name="system_files">系统文件</string>
-    <string name="from_a_newer_droidmony">来自更新版本的Droidmony</string>
+    <string name="from_a_newer_droidmony">来自更新版本的Malemony</string>
     <string name="upgrade_waiting">等待更新</string>
     <string name="up_to_date">已是最新</string>
-    <string name="for_droidmony">对应的Droidmony</string>
+    <string name="for_droidmony">对应的Malemony</string>
     <string name="format_of_the_container">容器格式</string>
     <string name="version">版本%1$s</string>
     <string name="last_upgrade">上次更新</string>
@@ -346,7 +347,7 @@
     <string name="time">时间</string>
     <string name="creation">创建</string>
     <string name="created">创建时间</string>
-    <string name="droidmony_at_that_time">创建时的Droidmony</string>
+    <string name="droidmony_at_that_time">创建时的Malemony</string>
     <string name="made_by">创建方式</string>
     <string name="package_file">从文件</string>
     <string name="system_of">共享“%1$s”的系统</string>
@@ -395,7 +396,7 @@
     <string name="added">已添加的应用</string>
     <string name="all">全部</string>
     <string name="none">没有</string>
-    <string name="packages_without_a_signature_work">未签名的HAP也可以安装。安装前，Droidmony会自动为它签名。</string>
+    <string name="packages_without_a_signature_work">未签名的HAP也可以安装。安装前，Malemony会自动为它签名。</string>
     <string name="keep_original_signature">保留HAP原签名</string>
     <string name="keep_original_signature_note">已签名包安装失败时不静默重签，直接显示原因（推荐用于Push Kit）。</string>
     <string name="import_trusted_ca">导入信任根CA证书</string>
@@ -454,7 +455,7 @@
     <string name="errors">错误</string>
     <string name="no_crash_reports">没有崩溃记录</string>
     <string name="the_log_is_empty">没有日志</string>
-    <string name="harmonyos_log_is_kept_when">从Droidmony关闭HarmonyOS时，会保存它的日志。如果异常退出时也要保留日志，请在右上角菜单中选择“持续记录HarmonyOS日志”。</string>
+    <string name="harmonyos_log_is_kept_when">从Malemony关闭HarmonyOS时，会保存它的日志。如果异常退出时也要保留日志，请在右上角菜单中选择“持续记录HarmonyOS日志”。</string>
 
     <!-- ==== Network ==== -->
 
@@ -558,20 +559,20 @@
 
     <string name="version_settings">版本 %1$s</string>
     <string name="start_the_last_container_with">打开应用时启动上次的容器</string>
-    <string name="update_droidmony">Droidmony更新</string>
+    <string name="update_droidmony">Malemony更新</string>
     <string name="check_for_updates">检查更新</string>
     <string name="asking_github">正在查询GitHub</string>
     <string name="this_is_the_newest_version">已是最新版本</string>
     <string name="github_could_not_be_reached">无法连接GitHub</string>
     <string name="check_when_the_app_starts">启动应用时检查</string>
     <string name="see_what_is_new">查看更新内容</string>
-    <string name="droidmony_is_available">Droidmony %1$s已发布</string>
+    <string name="droidmony_is_available">Malemony %1$s已发布</string>
     <string name="before_updating">更新之前</string>
     <string name="new_in_it">新功能</string>
     <string name="fixed_in_it">修复</string>
     <string name="container_system">容器系统</string>
     <string name="known_issues">已知问题</string>
-    <string name="updates_of_droidmony">Droidmony更新</string>
+    <string name="updates_of_droidmony">Malemony更新</string>
     <string name="menu_over_harmonyos">HarmonyOS画面中的菜单</string>
     <string name="if_three_fingers_already_do_settings">如果与Android的三指截屏等操作冲突，请选择按钮。按钮可以拖动到任意位置。</string>
     <string name="open_it_with">打开方式</string>
@@ -586,8 +587,8 @@
     <string name="shizuku_not_installed">未安装</string>
     <string name="shizuku_not_running">未运行</string>
     <string name="all_in_androids_settings">在Android设置中查看</string>
-    <string name="about_droidmony">关于Droidmony</string>
-    <string name="runs_harmonyos_own_programs_as">Droidmony将HarmonyOS原本的程序作为Android应用的普通进程运行，不使用虚拟机，也不需要在Android上获取root权限。固件属于HUAWEI，不包含在应用中。本应用并非由HUAWEI开发或认可。</string>
+    <string name="about_droidmony">关于Malemony</string>
+    <string name="runs_harmonyos_own_programs_as">Malemony将HarmonyOS原本的程序作为Android应用的普通进程运行，不使用虚拟机，也不需要在Android上获取root权限。固件属于HUAWEI，不包含在应用中。本应用并非由HUAWEI开发或认可。</string>
     <string name="licenses">许可证</string>
     <string name="go_through_the_setup_again">重新进行初次设置</string>
 
@@ -595,24 +596,24 @@
 
     <string name="read_it">查看全文</string>
     <string name="source_code">源代码</string>
-    <string name="license_droidmony">Droidmony是开源软件，以GNU Affero General Public License v3.0发布。您可以在遵守许可证条款的前提下自由使用、修改和分发。本软件不提供任何担保。</string>
+    <string name="license_droidmony">Malemony是开源软件，以GNU Affero General Public License v3.0发布。您可以在遵守许可证条款的前提下自由使用、修改和分发。本软件不提供任何担保。</string>
     <string name="licenses_inside_the_app">应用中包含的组件</string>
-    <string name="license_mesa">用GPU绘制HarmonyOS画面的驱动程序。使用了为Droidmony修改的Turnip、PanVK、zink、EGL和OpenGL ES。</string>
+    <string name="license_mesa">用GPU绘制HarmonyOS画面的驱动程序。使用了为Malemony修改的Turnip、PanVK、zink、EGL和OpenGL ES。</string>
     <string name="license_panvk_kbase">让Mesa的PanVK在搭载Mali GPU的手机的内核驱动上运行的补丁。</string>
-    <string name="license_openharmony_huks">保管HarmonyOS密钥的组件，已为Droidmony修改。</string>
-    <string name="license_openharmony_drivers_peripheral">处理PIN和用户身份验证的组件，已为Droidmony修改。</string>
+    <string name="license_openharmony_huks">保管HarmonyOS密钥的组件，已为Malemony修改。</string>
+    <string name="license_openharmony_drivers_peripheral">处理PIN和用户身份验证的组件，已为Malemony修改。</string>
     <string name="license_openharmony_drivers_interface">定义HarmonyOS调用驱动程序的方式，也使用了音频驱动的头文件。</string>
     <string name="license_openharmony_hdf_core">HarmonyOS驱动程序的基础框架，也使用了生成驱动调用代码的工具。</string>
     <string name="license_openharmony_c_utils_hilog">构建HarmonyOS组件时使用的头文件。</string>
-    <string name="license_openharmony_multimodalinput">决定鼠标和触控板移动速度的设置，已为Droidmony修改。</string>
+    <string name="license_openharmony_multimodalinput">决定鼠标和触控板移动速度的设置，已为Malemony修改。</string>
     <string name="license_bounds_checking_function">构建HarmonyOS组件时使用的头文件。</string>
     <string name="license_llvm_libc_compiler_rt">C++标准库，以及编译器使用的辅助库。</string>
     <string name="license_libstdc">构建Mesa时使用的C++标准库。</string>
     <string name="license_musl">C标准库，构建时使用其头文件。</string>
     <string name="license_linux">构建时使用Linux内核和Adreno驱动的头文件。</string>
     <string name="license_vulkan_headers">构建时使用的Vulkan头文件。</string>
-    <string name="license_material_symbols">Droidmony界面中显示的图标。</string>
-    <string name="license_android_robot">修改后用于Droidmony的图标。Android机器人是根据Google创建并共享的作品复制或修改而成，按照知识共享署名3.0许可证使用。</string>
+    <string name="license_material_symbols">Malemony界面中显示的图标。</string>
+    <string name="license_android_robot">修改后用于Malemony的图标。Android机器人是根据Google创建并共享的作品复制或修改而成，按照知识共享署名3.0许可证使用。</string>
     <string name="licenses_libraries">库</string>
 
     <!-- ==== Buttons and other things that are on many pages ==== -->
@@ -635,21 +636,21 @@
     <string name="plugged_in">正在充电</string>
     <string name="try_again_report">重试</string>
     <string name="upgrading_the_container">正在更新容器</string>
-    <string name="harmonyos_system_files_are_being">正在更新HarmonyOS的系统文件，使其与Droidmony %1$s一致。应用和数据保持不变。\n\n完成后，HarmonyOS会自动启动。</string>
+    <string name="harmonyos_system_files_are_being">正在更新HarmonyOS的系统文件，使其与Malemony %1$s一致。应用和数据保持不变。\n\n完成后，HarmonyOS会自动启动。</string>
     <string name="programs_and_steps">程序 %1$s · 步骤 %2$s/%3$s</string>
     <string name="seconds_cpu_memory">%1$s秒   CPU %2$s%%   %3$s</string>
     <string name="the_container_will_be_upgraded">即将更新容器</string>
-    <string name="upgrade_begins_soon">将更新HarmonyOS的系统文件，使其与Droidmony %1$s一致。应用和数据保持不变。\n\n如果取消，HarmonyOS不会启动。下次启动时会再次询问。</string>
+    <string name="upgrade_begins_soon">将更新HarmonyOS的系统文件，使其与Malemony %1$s一致。应用和数据保持不变。\n\n如果取消，HarmonyOS不会启动。下次启动时会再次询问。</string>
     <string name="tap_the_screen_to_cancel">点按屏幕即可取消</string>
     <plurals name="begins_in_seconds">
         <item quantity="other">%1$s秒后开始</item>
     </plurals>
     <string name="harmonyos_could_not_be_started">无法启动HarmonyOS</string>
-    <string name="the_gpu_cannot_be_used">GPU驱动不支持手机的GPU，因此无法显示HarmonyOS的画面。新版Droidmony可能会支持。</string>
-    <string name="the_gpu_driver_does_not">Droidmony自带的GPU驱动不支持%1$s的GPU。</string>
+    <string name="the_gpu_cannot_be_used">GPU驱动不支持手机的GPU，因此无法显示HarmonyOS的画面。新版Malemony可能会支持。</string>
+    <string name="the_gpu_driver_does_not">Malemony自带的GPU驱动不支持%1$s的GPU。</string>
     <string name="a_needed_program_keeps_ending">HarmonyOS启动所需的程序异常退出，因此已停止启动。应用和数据仍完整保留。\n\n如果每次都这样，请在容器的“日志”页面保存全部日志，并在GitHub上报告。</string>
     <string name="ended_with">%1$s异常退出（%2$s）。</string>
-    <string name="android_ends_harmonyos_programs">Android不断结束HarmonyOS的程序，因此已停止启动。请在Droidmony的设置中解除“进程数限制”，然后重试。</string>
+    <string name="android_ends_harmonyos_programs">Android不断结束HarmonyOS的程序，因此已停止启动。请在Malemony的设置中解除“进程数限制”，然后重试。</string>
     <string name="was_ended_from_outside">%1$s被强制结束（signal 9）。</string>
     <string name="the_first_program_did_not">HarmonyOS的第一个程序在系统启动之前就已退出。应用和数据仍完整保留。</string>
     <string name="an_error_came_up_before">准备启动HarmonyOS时发生错误。应用和数据仍完整保留。</string>
@@ -675,7 +676,7 @@
     <string name="done_harmonyos_starts_like_a">已恢复出厂设置。下次启动将从初始设置开始。</string>
     <string name="that_did_not_work">恢复出厂设置失败：%1$s</string>
     <string name="deleting_recovery">正在清除…</string>
-    <string name="droidmony_recovery">Droidmony 恢复模式</string>
+    <string name="droidmony_recovery">Malemony 恢复模式</string>
     <string name="inspecting_packages">正在检查安装包…</string>
     <string name="package_signed">已签名</string>
     <string name="package_unsigned">未签名（将在本机签名）</string>

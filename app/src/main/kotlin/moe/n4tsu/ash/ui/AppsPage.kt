@@ -140,7 +140,7 @@ import kotlinx.coroutines.*
                 else if (ips.size > 1) Choice(ips.mapIndexed { idx, cand -> idx to "${cand.iface} (${cand.ip})" }, selectedIp) { selectedIp = it; copiedNotice = false }
                 Group {
                     tap(R.drawable.ic_content_copy, t(R.string.open_address_in_browser), url) {
-                        c.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Droidmony LAN", url))
+                        c.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Malemony LAN", url))
                         copiedNotice = true
                     }
                     info(R.drawable.ic_schedule, t(R.string.lan_closes_in, leftStr), "")

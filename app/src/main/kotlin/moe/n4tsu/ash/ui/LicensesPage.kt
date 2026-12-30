@@ -27,7 +27,7 @@ fun web(c: Context, url: String) { try { c.startActivity(android.content.Intent(
 @Composable fun LicensesPage(back: () -> Unit, open: (String) -> Unit) { val c = LocalContext.current; val l = LocalLive.current; val s = MaterialTheme.colorScheme; val all = remember { parts(c) }
     Page(t(R.string.licenses), back) { p -> Column(p) {
         Surface(Modifier.fillMaxWidth(), RoundedCornerShape(36.dp), s.primaryContainer) { Column(Modifier.padding(24.dp), Arrangement.spacedBy(20.dp)) {
-            Head("Droidmony", "AGPL-3.0 · © 2026 NarYuki and contributors", { Art(R.drawable.ic_license, 64.dp, true) }); Text(t(R.string.license_droidmony), style = MaterialTheme.typography.bodyMedium)
+            Head("Malemony · Droidmony", "AGPL-3.0 · © 2026 NarYuki and contributors", { Art(R.drawable.ic_license, 64.dp, true) }); Text(t(R.string.license_droidmony), style = MaterialTheme.typography.bodyMedium)
             val h = ButtonDefaults.MediumContainerHeight; Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({ open("license/own") }, modifier = Modifier.weight(1f).heightIn(h), shapes = ButtonDefaults.shapesFor(h)) { Text(t(R.string.read_it), maxLines = 1) }; FilledTonalButton({ web(c, SOURCE) }, modifier = Modifier.weight(1f).heightIn(h), shapes = ButtonDefaults.shapesFor(h)) { Text(t(R.string.source_code), maxLines = 1) } } } }
         all.forEachIndexed { g, x -> Group(about(c, x.name)) { x.list.forEachIndexed { i, q -> tap(null, q.name, listOf(q.version, q.licence).filter { it.isNotEmpty() }.joinToString(" · "), end = { Sign(R.drawable.ic_expand_more, null, Modifier.turned(), s.onSurfaceVariant) }) { open("license/$g-$i") } } } }

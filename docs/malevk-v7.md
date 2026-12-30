@@ -19,8 +19,8 @@ Android test loads the same ICD through its exported interface in the
 guest service. It creates the device before the first display allocation.
 The previous malevkAttach hook is gone. Presentation still uses the private
 malevkOutput device command for the screen FD and graphics connection.
-The guest library is experimental and is not enabled as a replacement for
-the default ICD. Standard surface and swapchain support, general resource
+The standalone test leaves
+the default ICD unchanged. The [launcher](launcher.md) selects it per container. Standard surface and swapchain support, general resource
 creation and a HarmonyOS guest boot are still outstanding.
 
 ## Shader interface

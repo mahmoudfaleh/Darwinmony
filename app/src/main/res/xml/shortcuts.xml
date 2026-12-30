@@ -9,7 +9,7 @@
       android:shortcutLongLabel="@string/settings">
     <intent
         android:action="moe.n4tsu.ash.SETTINGS"
-        android:targetPackage="moe.n4tsu.ash"
+        android:targetPackage="moe.n4tsu.ash.malemony"
         android:targetClass="moe.n4tsu.ash.Home"/>
   </shortcut>
 </shortcuts>

@@ -11,21 +11,22 @@
     <string name="next">次へ</string>
     <string name="create_a_container">コンテナを作成</string>
     <string name="done">完了</string>
-    <string name="welcome_to_droidmony">Droidmonyへようこそ</string>
+    <string name="welcome_to_droidmony">Malemonyへようこそ</string>
     <string name="requirements">動作要件</string>
     <string name="what_it_takes_to_run">HarmonyOSを動かすために必要な条件です。</string>
     <string name="chip">チップ</string>
-    <string name="needs_adreno_or_mali">%1$s（必要: AdrenoかMaliのGPU）</string>
+    <string name="needs_adreno_or_mali">%1$s · Adreno / Mali / Immortalis / Maleoon 920A</string>
     <string name="needs_12_or_newer">%1$s（必要: 12以上）</string>
     <string name="kernel">カーネル</string>
     <string name="needs_4_19_or_newer">%1$s（必要: 4.19以上）</string>
     <string name="needs_6_gb_or_more">%1$s（必要: 6 GB以上）</string>
     <string name="free_space">空き容量</string>
     <string name="needs">%1$s（必要: %2$s以上）</string>
-    <string name="only_adreno_and_mali_are_supported">HarmonyOSの画面を表示できるのは、Adreno（Snapdragon）と、Mali-G310・G610・G710以降のMali・ImmortalisのGPUだけです。</string>
+    <string name="only_adreno_and_mali_are_supported">対応するGPUが見つかりません。対象はAdreno、新しいMaliとImmortalis、試験対応のMaleoon 920Aです。</string>
+    <string name="maleoon_experimental">Maleoon への対応は試験段階です。テスト画面は表示できますが、HarmonyOS の起動中に停止したり、画面が真っ暗になったりする場合があります。</string>
     <string name="linux_4_19_or_newer">カーネル4.19以上が必要です。</string>
     <string name="not_enough_memory">メモリが足りません</string>
-    <string name="memory_too_low">6 GB以上のメモリが必要です。それ未満の端末では、HarmonyOSの起動中にAndroidがDroidmonyを終了してしまいます。</string>
+    <string name="memory_too_low">6 GB以上のメモリが必要です。それ未満の端末では、HarmonyOSの起動中にAndroidがMalemonyを終了してしまいます。</string>
     <string name="memory_tight">6 GBのメモリではHarmonyOSの動作に余裕が少なく、負荷が高いとAndroidに終了されることがあります。8 GB以上をおすすめします。</string>
     <string name="creating_a_container_takes_make">コンテナの作成には%1$sの空きが必要です。先に空きを増やしてください。</string>
     <string name="lift_the_battery_limit">電池の制限を外す</string>
@@ -38,8 +39,8 @@
     <string name="xiaomis_own_setting">Xiaomi独自の設定</string>
     <string name="lift_the_limit_on_processes">プロセス数の制限を外す</string>
     <string name="android_allows_32_child_processes">Androidは、アプリの子プロセスを全体で32個までに制限しています。HarmonyOSは100個以上使うため、制限があると途中で終了します。</string>
-    <string name="what_droidmony_may_use">Droidmonyに許可する権限</string>
-    <string name="all_of_it_can_be">許可しなくてもHarmonyOSは起動します。あとからDroidmonyの設定で変えられます。</string>
+    <string name="what_droidmony_may_use">Malemonyに許可する権限</string>
+    <string name="all_of_it_can_be">許可しなくてもHarmonyOSは起動します。あとからMalemonyの設定で変えられます。</string>
     <string name="notifications">通知</string>
     <string name="progress_of_a_download_and">ダウンロードの進み具合と、動作中のコンテナを表示します</string>
     <string name="camera_and_microphone">カメラとマイク</string>
@@ -54,9 +55,9 @@
     <string name="limit_on_processes">プロセス数の制限</string>
     <string name="create_one_later">あとで作成する</string>
     <string name="never_auto_sleeping_apps">自動でスリープしないアプリ</string>
-    <string name="add_droidmony_to_the_list">一覧にDroidmonyを追加します</string>
+    <string name="add_droidmony_to_the_list">一覧にMalemonyを追加します</string>
     <string name="background_autostart">バックグラウンドでの自動起動</string>
-    <string name="switch_it_on_for_droidmony">一覧のDroidmonyをオンにします</string>
+    <string name="switch_it_on_for_droidmony">一覧のMalemonyをオンにします</string>
     <string name="disable_child_process_restrictions">子プロセスの制限を無効にする</string>
     <string name="harmonyos_can_start_all_its">HarmonyOSのプロセスをすべて動かせます。</string>
     <string name="androids_settings_have_no_switch">Androidの設定アプリに切り替えるスイッチがないため、パソコンのadbで変更します。</string>
@@ -224,10 +225,10 @@
     <string name="the_same_app_is_there">別の署名の同じアプリが入っています。先にアンインストールしてください。</string>
     <string name="android_has_too_little_free">Androidの空き容量が足りません。200 MB以上の空きを作ってから、もう一度試してください。</string>
     <string name="a_file_the_container_needs">コンテナに必要なファイルが見つかりません。</string>
-    <string name="the_files_droidmony_brings_cannot">Droidmonyに含まれる更新用のファイルを読み込めません。Droidmonyをインストールし直してください。</string>
+    <string name="the_files_droidmony_brings_cannot">Malemonyに含まれる更新用のファイルを読み込めません。Malemonyをインストールし直してください。</string>
     <string name="an_error_came_up_during">更新の途中でエラーが発生しました。</string>
-    <string name="droidmony_needs_an_update">Droidmonyの更新が必要です</string>
-    <string name="this_container_was_used_with">このコンテナはDroidmony %1$sで使われていたため、現在のDroidmony %2$sでは起動できません。\n\nDroidmonyを%1$s以降に更新してから、もう一度起動してください。</string>
+    <string name="droidmony_needs_an_update">Malemonyの更新が必要です</string>
+    <string name="this_container_was_used_with">このコンテナはMalemony %1$sで使われていたため、現在のMalemony %2$sでは起動できません。\n\nMalemonyを%1$s以降に更新してから、もう一度起動してください。</string>
     <string name="the_container_could_not_be">コンテナを更新できませんでした</string>
     <string name="harmonyos_was_not_started_its">HarmonyOSの起動を中止しました。アプリとデータはそのまま残っています。\n\n「もう一度試す」を押すと、更新を最初からやり直します。</string>
     <string name="making_containers">コンテナの作成</string>
@@ -331,13 +332,13 @@
     <string name="film">フィルム</string>
     <string name="not_recorded">記録なし</string>
     <string name="state">状態</string>
-    <string name="update_droidmony_to_start_this">Droidmonyを更新すると、このコンテナを起動できます。</string>
-    <string name="the_next_start_upgrades_the">次に起動したとき、システムファイルを現在のDroidmonyに合わせて更新します。アプリとデータはそのまま残ります。</string>
+    <string name="update_droidmony_to_start_this">Malemonyを更新すると、このコンテナを起動できます。</string>
+    <string name="the_next_start_upgrades_the">次に起動したとき、システムファイルを現在のMalemonyに合わせて更新します。アプリとデータはそのまま残ります。</string>
     <string name="system_files">システムファイル</string>
-    <string name="from_a_newer_droidmony">新しいDroidmony用</string>
+    <string name="from_a_newer_droidmony">新しいMalemony用</string>
     <string name="upgrade_waiting">更新待ち</string>
     <string name="up_to_date">最新</string>
-    <string name="for_droidmony">対応しているDroidmony</string>
+    <string name="for_droidmony">対応しているMalemony</string>
     <string name="format_of_the_container">コンテナの形式</string>
     <string name="version">バージョン%1$s</string>
     <string name="last_upgrade">前回の更新</string>
@@ -346,7 +347,7 @@
     <string name="time">日時</string>
     <string name="creation">作成</string>
     <string name="created">作成日時</string>
-    <string name="droidmony_at_that_time">作成したときのDroidmony</string>
+    <string name="droidmony_at_that_time">作成したときのMalemony</string>
     <string name="made_by">作成方法</string>
     <string name="package_file">ファイルから</string>
     <string name="system_of">「%1$s」のシステムを共有</string>
@@ -395,7 +396,7 @@
     <string name="added">追加したアプリ</string>
     <string name="all">すべて</string>
     <string name="none">ありません</string>
-    <string name="packages_without_a_signature_work">未署名のHAPもインストールできます。インストール前にDroidmonyが自動で署名します。</string>
+    <string name="packages_without_a_signature_work">未署名のHAPもインストールできます。インストール前にMalemonyが自動で署名します。</string>
     <string name="keep_original_signature">元の署名のままインストール</string>
     <string name="keep_original_signature_note">署名済みのHAPがインストールできないとき、署名し直さずに理由を表示します。</string>
     <string name="import_trusted_ca">信頼するルートCA証明書を追加</string>
@@ -454,7 +455,7 @@
     <string name="errors">エラー</string>
     <string name="no_crash_reports">クラッシュの記録はありません</string>
     <string name="the_log_is_empty">ログはありません</string>
-    <string name="harmonyos_log_is_kept_when">HarmonyOSのログは、Droidmonyから終了したときに保存されます。異常終了したときの分も残すには、右上のメニューで「HarmonyOSのログを常に記録する」を選んでください。</string>
+    <string name="harmonyos_log_is_kept_when">HarmonyOSのログは、Malemonyから終了したときに保存されます。異常終了したときの分も残すには、右上のメニューで「HarmonyOSのログを常に記録する」を選んでください。</string>
 
     <!-- ==== Network ==== -->
 
@@ -556,20 +557,20 @@
 
     <string name="version_settings">バージョン %1$s</string>
     <string name="start_the_last_container_with">アプリを開いたら前回のコンテナを起動</string>
-    <string name="update_droidmony">Droidmonyの更新</string>
+    <string name="update_droidmony">Malemonyの更新</string>
     <string name="check_for_updates">更新を確認</string>
     <string name="asking_github">GitHubに問い合わせています</string>
     <string name="this_is_the_newest_version">最新バージョンです</string>
     <string name="github_could_not_be_reached">GitHubに接続できませんでした</string>
     <string name="check_when_the_app_starts">アプリの起動時に確認</string>
     <string name="see_what_is_new">変更点を見る</string>
-    <string name="droidmony_is_available">Droidmony %1$sが公開されました</string>
+    <string name="droidmony_is_available">Malemony %1$sが公開されました</string>
     <string name="before_updating">更新の前に</string>
     <string name="new_in_it">新機能</string>
     <string name="fixed_in_it">修正</string>
     <string name="container_system">コンテナのシステム</string>
     <string name="known_issues">既知の問題</string>
-    <string name="updates_of_droidmony">Droidmonyの更新</string>
+    <string name="updates_of_droidmony">Malemonyの更新</string>
     <string name="menu_over_harmonyos">HarmonyOSの画面で開くメニュー</string>
     <string name="if_three_fingers_already_do_settings">Androidの3本指スクリーンショットなどと干渉する場合は、ボタンを選んでください。ボタンは指で好きな場所に動かせます。</string>
     <string name="open_it_with">メニューの開き方</string>
@@ -584,7 +585,7 @@
     <string name="shizuku_not_installed">未インストール</string>
     <string name="shizuku_not_running">未起動</string>
     <string name="all_in_androids_settings">Androidの設定で見る</string>
-    <string name="about_droidmony">Droidmonyについて</string>
+    <string name="about_droidmony">Malemonyについて</string>
     <string name="runs_harmonyos_own_programs_as">HarmonyOS本来のプログラムを、Androidアプリの普通のプロセスとして動かします。仮想マシンもAndroidのroot化も使いません。ファームウェアはHUAWEIのもので、アプリには含まれません。HUAWEIが作成・承認したアプリではありません。</string>
     <string name="licenses">ライセンス</string>
     <string name="go_through_the_setup_again">初回セットアップをもう一度</string>
@@ -593,24 +594,24 @@
 
     <string name="read_it">全文</string>
     <string name="source_code">ソースコード</string>
-    <string name="license_droidmony">Droidmonyは、GNU Affero General Public License v3.0のもとで公開しているオープンソースソフトウェアです。ライセンスの条件に従って、自由に使用、改変、再配布できます。動作についての保証はありません。</string>
+    <string name="license_droidmony">Malemonyは、GNU Affero General Public License v3.0のもとで公開しているオープンソースソフトウェアです。ライセンスの条件に従って、自由に使用、改変、再配布できます。動作についての保証はありません。</string>
     <string name="licenses_inside_the_app">アプリに含まれるもの</string>
-    <string name="license_mesa">HarmonyOSの画面をGPUで描画するドライバです。Turnip、PanVK、zink、EGL、OpenGL ESを、Droidmony用に変更して使っています。</string>
+    <string name="license_mesa">HarmonyOSの画面をGPUで描画するドライバです。Turnip、PanVK、zink、EGL、OpenGL ESを、Malemony用に変更して使っています。</string>
     <string name="license_panvk_kbase">Mali GPUを積んだスマホのカーネルドライバで、MesaのPanVKを動かすためのパッチです。</string>
-    <string name="license_openharmony_huks">HarmonyOSの鍵を保管する部品です。Droidmony用に変更して使っています。</string>
-    <string name="license_openharmony_drivers_peripheral">PINとユーザー認証を処理する部品です。Droidmony用に変更して使っています。</string>
+    <string name="license_openharmony_huks">HarmonyOSの鍵を保管する部品です。Malemony用に変更して使っています。</string>
+    <string name="license_openharmony_drivers_peripheral">PINとユーザー認証を処理する部品です。Malemony用に変更して使っています。</string>
     <string name="license_openharmony_drivers_interface">HarmonyOSがドライバを呼び出す方法の定義です。音声ドライバのヘッダーも使っています。</string>
     <string name="license_openharmony_hdf_core">HarmonyOSのドライバの土台です。ドライバを呼び出すコードの生成ツールも使っています。</string>
     <string name="license_openharmony_c_utils_hilog">HarmonyOS用の部品をビルドするときに、ヘッダーを使っています。</string>
-    <string name="license_openharmony_multimodalinput">マウスやタッチパッドの動きの速さを決める設定です。Droidmony用に変更して使っています。</string>
+    <string name="license_openharmony_multimodalinput">マウスやタッチパッドの動きの速さを決める設定です。Malemony用に変更して使っています。</string>
     <string name="license_bounds_checking_function">HarmonyOS用の部品をビルドするときに、ヘッダーを使っています。</string>
     <string name="license_llvm_libc_compiler_rt">C++の標準ライブラリと、コンパイラが使う補助ライブラリです。</string>
     <string name="license_libstdc">Mesaのビルドに使っているC++の標準ライブラリです。</string>
     <string name="license_musl">C言語の標準ライブラリです。ビルドするときに、ヘッダーを使っています。</string>
     <string name="license_linux">ビルドするときに、LinuxカーネルとAdrenoドライバのヘッダーを使っています。</string>
     <string name="license_vulkan_headers">ビルドするときに、Vulkanのヘッダーを使っています。</string>
-    <string name="license_material_symbols">Droidmonyの画面に表示しているアイコンです。</string>
-    <string name="license_android_robot">Droidmonyのアイコンに、変更を加えて使っています。Androidロボットは、Googleが作成・共有した作品を複製または変更したもので、クリエイティブ・コモンズ 表示3.0に従って使用しています。</string>
+    <string name="license_material_symbols">Malemonyの画面に表示しているアイコンです。</string>
+    <string name="license_android_robot">Malemonyのアイコンに、変更を加えて使っています。Androidロボットは、Googleが作成・共有した作品を複製または変更したもので、クリエイティブ・コモンズ 表示3.0に従って使用しています。</string>
     <string name="licenses_libraries">ライブラリ</string>
 
     <!-- ==== Buttons and other things that are on many pages ==== -->
@@ -633,21 +634,21 @@
     <string name="plugged_in">給電中</string>
     <string name="try_again_report">もう一度試す</string>
     <string name="upgrading_the_container">コンテナを更新しています</string>
-    <string name="harmonyos_system_files_are_being">HarmonyOSのシステムファイルを、Droidmony %1$sに合わせて更新しています。アプリとデータはそのまま残ります。\n\n完了すると、HarmonyOSが自動で起動します。</string>
+    <string name="harmonyos_system_files_are_being">HarmonyOSのシステムファイルを、Malemony %1$sに合わせて更新しています。アプリとデータはそのまま残ります。\n\n完了すると、HarmonyOSが自動で起動します。</string>
     <string name="programs_and_steps">プログラム %1$s · 段階 %2$s/%3$s</string>
     <string name="seconds_cpu_memory">%1$s秒   CPU %2$s%%   %3$s</string>
     <string name="the_container_will_be_upgraded">コンテナを更新します</string>
-    <string name="upgrade_begins_soon">HarmonyOSのシステムファイルを、Droidmony %1$sに合わせて更新します。アプリとデータはそのまま残ります。\n\nキャンセルした場合、HarmonyOSは起動しません。次に起動するときに、もう一度確認します。</string>
+    <string name="upgrade_begins_soon">HarmonyOSのシステムファイルを、Malemony %1$sに合わせて更新します。アプリとデータはそのまま残ります。\n\nキャンセルした場合、HarmonyOSは起動しません。次に起動するときに、もう一度確認します。</string>
     <string name="tap_the_screen_to_cancel">画面をタップするとキャンセルします</string>
     <plurals name="begins_in_seconds">
         <item quantity="other">あと%1$s秒で始まります</item>
     </plurals>
     <string name="harmonyos_could_not_be_started">HarmonyOSを起動できませんでした</string>
-    <string name="the_gpu_cannot_be_used">GPUドライバがスマホのGPUに対応していないため、HarmonyOSの画面を表示できません。新しいDroidmonyで対応することがあります。</string>
-    <string name="the_gpu_driver_does_not">Droidmonyに入っているGPUドライバは、%1$sのGPUに対応していません。</string>
+    <string name="the_gpu_cannot_be_used">GPUドライバがスマホのGPUに対応していないため、HarmonyOSの画面を表示できません。新しいMalemonyで対応することがあります。</string>
+    <string name="the_gpu_driver_does_not">Malemonyに入っているGPUドライバは、%1$sのGPUに対応していません。</string>
     <string name="a_needed_program_keeps_ending">起動に必要なHarmonyOSのプログラムが異常終了したため、起動を中止しました。アプリとデータはそのまま残っています。\n\n毎回同じ結果になる場合は、コンテナの「ログ」ですべてのログを保存し、GitHubで報告してください。</string>
     <string name="ended_with">%1$sが異常終了しました（%2$s）。</string>
-    <string name="android_ends_harmonyos_programs">AndroidがHarmonyOSのプログラムを終了させているため、起動を中止しました。Droidmonyの設定で「プロセス数の制限」を解除してから、もう一度試してください。</string>
+    <string name="android_ends_harmonyos_programs">AndroidがHarmonyOSのプログラムを終了させているため、起動を中止しました。Malemonyの設定で「プロセス数の制限」を解除してから、もう一度試してください。</string>
     <string name="was_ended_from_outside">%1$sが強制終了されました（signal 9）。</string>
     <string name="the_first_program_did_not">HarmonyOSの最初のプログラムが、システムの起動前に終了しました。アプリとデータはそのまま残っています。</string>
     <string name="an_error_came_up_before">HarmonyOSを起動する準備の途中でエラーが発生しました。アプリとデータはそのまま残っています。</string>
@@ -673,7 +674,7 @@
     <string name="done_harmonyos_starts_like_a">初期化が完了しました。次の起動は初期設定から始まります。</string>
     <string name="that_did_not_work">初期化できませんでした: %1$s</string>
     <string name="deleting_recovery">消去しています…</string>
-    <string name="droidmony_recovery">Droidmony リカバリー</string>
+    <string name="droidmony_recovery">Malemony リカバリー</string>
 
     <string name="pip_short">PiP</string>
     <string name="picture_in_picture">ピクチャ・イン・ピクチャ</string>
@@ -683,7 +684,7 @@
     <string name="declared_permissions">要求されている権限（%1$s）</string>
     <string name="no_permissions_requested">特別な権限は要求されていません</string>
     <string name="grant_acl_permissions">宣言されたACL権限を付与</string>
-    <string name="grant_acl_permissions_note">オフにすると、Droidmonyで署名するとき通常権限のみ付与します。</string>
+    <string name="grant_acl_permissions_note">オフにすると、Malemonyで署名するとき通常権限のみ付与します。</string>
     <string name="too_many_entries_in_app">.appアーカイブ内のパッケージが多すぎます</string>
     <string name="send_from_browser">パソコンから送る（LAN）</string>
     <string name="send_from_browser_note">同じWi-Fiまたはテザリング上のブラウザから .hap / .hsp / .app をアップロード</string>

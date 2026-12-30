@@ -67,7 +67,7 @@ private val sources = listOf(Source("hilog", R.string.log_harmonyos, "hilog.log"
 private val mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
 @Composable private fun Line(x: LogLine) { val s = MaterialTheme.colorScheme; val k = when (x.level) { Level.ERROR, Level.FATAL -> s.error; Level.WARN -> s.primary; Level.INFO -> s.onSurface; Level.DEBUG -> s.onSurfaceVariant }
     Text(buildAnnotatedString { if (x.time.isNotEmpty()) withStyle(SpanStyle(s.outline)) { append(x.time); append(' ') }; if (x.tag.isNotEmpty()) withStyle(SpanStyle(s.primary, fontWeight = FontWeight.Medium)) { append(x.tag); append(' ') }; append(x.body) }, color = k, style = mono) }
-fun copy(c: Context, s: String) = c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Droidmony", s))
+fun copy(c: Context, s: String) = c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Malemony", s))
 
 /** The end of a file, and what is added to it; from the start again when it was emptied. */
 private fun follow(f: File, stop: java.util.concurrent.atomic.AtomicBoolean, line: (String) -> Unit) { var at = maxOf(0L, f.length() - 1000000); val rest = ByteArrayOutputStream(); val b = ByteArray(65536)

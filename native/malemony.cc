@@ -108,3 +108,32 @@ extern "C" __attribute__((visibility("default"))) void malemony_serve(int s) {
         } else return;
     }
 }
+
+#ifdef __ANDROID__
+#include <jni.h>
+// Called from the launcher before selecting a container ICD. Match the
+// compositor's device and timeline requirements and the renderer's imports.
+extern "C" JNIEXPORT jboolean JNICALL Java_moe_n4tsu_ash_Gpu_supported(JNIEnv*,jclass){
+    if(access("/dev/hvgr0",R_OK|W_OK))return JNI_FALSE;
+    malemony::Clock clock;
+    if(!clock.init())return JNI_FALSE;
+    VkPhysicalDevice devices[8];
+    uint32_t n=8;
+    if(vkEnumeratePhysicalDevices(clock.instance,&n,devices))return JNI_FALSE;
+    for(uint32_t i=0;i<n;i++){
+        VkPhysicalDeviceProperties p;
+        vkGetPhysicalDeviceProperties(devices[i],&p);
+        if(strcmp(p.deviceName,"Maleoon 920A"))continue;
+        VkExtensionProperties ext[512];
+        uint32_t count=512;
+        if(vkEnumerateDeviceExtensionProperties(devices[i],nullptr,&count,ext))return JNI_FALSE;
+        bool ahb=false,foreign=false;
+        for(uint32_t j=0;j<count;j++){
+            ahb|=!strcmp(ext[j].extensionName,"VK_ANDROID_external_memory_android_hardware_buffer");
+            foreign|=!strcmp(ext[j].extensionName,"VK_EXT_queue_family_foreign");
+        }
+        return ahb&&foreign;
+    }
+    return JNI_FALSE;
+}
+#endif
