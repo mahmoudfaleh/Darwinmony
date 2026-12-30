@@ -7,3 +7,35 @@ Huawei lists [Kirin T90A](https://consumer.huawei.com/uk/tablets/matepad-12-x/sp
 Run `sh tools/matepad-gpu.sh` from a host with one authorized ADB device. The script reads model, kernel, GLES renderer, graphics device node names and Vulkan library names. It does not install anything or choose a driver. Use `sh tests/matepad.sh` to exercise the classifier with offline samples.
 
 Before enabling any driver, verify the renderer, device ABI, system version, native buffer sharing and fence behavior on the target tablet. Reuse the upstream compositor, runtime, input and firmware code. Keep vendor-specific changes in the GPU backend. Run the existing display and blur tests on the target before claiming hardware support.
+
+## MatePad 12 X (2025), HarmonyOS 4.3, without ADB
+
+Install the standalone arm64 **MatePad GPU Check** APK and open it. Tap
+**Copy report** after the test finishes. Check the text before sharing.
+No permissions, network uploads, root, firmware or changes to Droidmony are
+needed. Uninstall the probe from Settings to remove it.
+
+The probe accepts API 26+ to diagnose hosts below the main app's API 31
+minimum. It lists app-visible device nodes (a sandbox can hide them), checks
+GLES import of an Android hardware buffer, native fence export and polling,
+then CPU readback. It checks the first Vulkan device separately with an
+odd-width linear RGBA8 clear and a Vulkan fence. An unsupported linear
+image does not rule out optimal tiling. Extension names do not prove dma-buf
+import. These are Android tests only. The guest needs a compatible kernel
+ABI, a musl Vulkan driver and a matching composer sync path. Neither a
+Maleoon backend nor a Kirin 990 profile is enabled by this test.
+
+Build on Linux x86_64 with JDK 21, zip, SDK platform 31, Build Tools 35.0.0
+and NDK r27c. Use absolute paths. The script prints the output directory
+and generates a fresh test key, so uninstall an earlier test build first.
+
+```sh
+BT="$ANDROID_HOME/build-tools/35.0.0" ANDROID_JAR="$ANDROID_HOME/platforms/android-31/android.jar" \
+NDK="$ANDROID_HOME/ndk/27.2.12479018" sh tools/matepad/build.sh
+sh tests/matepad.sh
+c++ -std=c++17 tests/backend.cc -o /tmp/backend && /tmp/backend
+```
+
+The loader checks KGSL first and then Mali, returning incompatible-driver
+when neither opens. This does not detect the kbase ABI. No guest installation
+is required for the probe. To undo the source change, revert the probe commit.
