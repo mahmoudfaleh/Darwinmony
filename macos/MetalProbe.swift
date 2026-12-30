@@ -34,13 +34,21 @@ import CoreImage
             }
         }
         let start=ProcessInfo.processInfo.systemUptime
-        while let frame=GuestLayer.receive(fd,width:w,height:h) {
+        var epoch=0.0,base=0
+        let surfaces=SurfacePool(device)
+        while let frame=GuestLayer.receive(fd,width:w,height:h,pool:surfaces) {
             autoreleasepool {
                 let cmd=renderer.render(frame,size:SIMD2(Float(w),Float(h)),target:texture)!
                 cmd.waitUntilCompleted()
                 guard cmd.status == .completed else {exit(4)}
                 count+=1
                 let now=ProcessInfo.processInfo.systemUptime-start
+                if now-epoch>=2 {
+                    print("Metal FPS",Double(count-base)/(now-epoch),"frames",count-base,
+                          "seconds",now-epoch,"shared layers in last frame",frame.filter{$0.shared != nil}.count)
+                    epoch=now
+                    base=count
+                }
                 if count <= 2 || now>=next {
                     capture()
                     print("Metal",device.name,Int(now),"seconds",count,"frames")

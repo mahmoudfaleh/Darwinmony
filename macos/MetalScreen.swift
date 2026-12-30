@@ -1,11 +1,49 @@
 import AppKit
 import MetalKit
 
+// On Apple silicon read straight into GPU-visible memory. The command
+// buffer holds each surface until the GPU has finished sampling it.
+final class SurfacePool: @unchecked Sendable {
+    let device:MTLDevice
+    private let lock=NSLock()
+    private var idle=[MTLTexture]()
+    private var bytes=0
+    init(_ device:MTLDevice){self.device=device}
+    func acquire(_ w:Int,_ h:Int,_ stride:Int)->MTLTexture? {
+        let format=MTLPixelFormat.rgba8Unorm
+        guard device.hasUnifiedMemory,w>0,h>0,stride>=4*w,stride*h>=4096,
+              stride % device.minimumLinearTextureAlignment(for:format)==0 else {return nil}
+        lock.lock()
+        if let i=idle.firstIndex(where:{$0.width==w && $0.height==h && $0.bufferBytesPerRow==stride}){
+            let texture=idle.remove(at:i)
+            bytes-=stride*h
+            lock.unlock()
+            return texture
+        }
+        lock.unlock()
+        guard let buffer=device.makeBuffer(length:stride*h,options:.storageModeShared) else {return nil}
+        let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:w,height:h,mipmapped:false)
+        d.storageMode = .shared
+        d.usage = .shaderRead
+        return buffer.makeTexture(descriptor:d,offset:0,bytesPerRow:stride)
+    }
+    func recycle(_ texture:MTLTexture) {
+        let size=texture.bufferBytesPerRow*texture.height
+        lock.lock()
+        defer {lock.unlock()}
+        if idle.count<6 && bytes+size<=48*1024*1024 {
+            idle.append(texture)
+            bytes+=size
+        }
+    }
+}
+
 // A dedicated virtio port carries little-endian layer descriptions and pixels.
 // Validate each message independently before asking Metal to upload it.
 struct GuestLayer {
     let fields: [UInt32]
     let data: Data
+    var shared: MTLTexture? = nil
     var width: Int { Int(fields[12]) }
     var height: Int { Int(fields[13]) }
     var stride: Int { Int(fields[14]) }
@@ -17,19 +55,21 @@ struct GuestLayer {
         default: return .rgba8Unorm
         }
     }
-    static func receive(_ fd:Int32, width:Int, height:Int) -> [GuestLayer]? {
-        func readBytes(_ n:Int) -> Data? {
-            var bytes = Data(count:n)
-            let ok = bytes.withUnsafeMutableBytes { (buf:UnsafeMutableRawBufferPointer) -> Bool in
-                var pos=0
-                while pos<n {
-                    let count=Darwin.read(fd,buf.baseAddress!.advanced(by:pos),n-pos)
-                    if count<0 && errno==EINTR { continue }
-                    if count<=0 { return false }
-                    pos+=count
-                }
-                return true
+    static func receive(_ fd:Int32, width:Int, height:Int, pool:SurfacePool?=nil) -> [GuestLayer]? {
+        func readAll(_ p:UnsafeMutableRawPointer,_ n:Int)->Bool {
+            var pos=0
+            while pos<n {
+                let count=Darwin.read(fd,p.advanced(by:pos),n-pos)
+                if count<0 && errno==EINTR {continue}
+                if count<=0 {return false}
+                pos+=count
             }
+            return true
+        }
+        func readBytes(_ n:Int) -> Data? {
+            if n==0 {return Data()}
+            var bytes=Data(count:n)
+            let ok=bytes.withUnsafeMutableBytes {readAll($0.baseAddress!,n)}
             return ok ? bytes:nil
         }
         func words(_ count:Int)->[UInt32]? {
@@ -43,10 +83,17 @@ struct GuestLayer {
             guard let f=words(16) else { return nil }
             let w=Int(f[12]),h=Int(f[13]),s=Int(f[14])
             let bpp=f[15]==3 ? 2 : f[15]==39 ? 8:4
-            guard w<=8192,h<=8192,s>=w*bpp,s<=65536,s*h<=budget,Float(bitPattern:f[2]).isFinite,
-                  let data=readBytes(s*h) else {return nil}
+            guard w<=8192,h<=8192,s>=w*bpp,s<=65536,s*h<=budget,Float(bitPattern:f[2]).isFinite else {return nil}
             budget-=s*h
-            if f[0]&1 != 0 || (w>0 && h>0) { layers.append(GuestLayer(fields:f,data:data)) }
+            if f[15]==12,let pool,let texture=pool.acquire(w,h,s),let buffer=texture.buffer {
+                let ptr=buffer.contents()
+                guard readAll(ptr,s*h) else {return nil}
+                let data=Data(bytesNoCopy:ptr,count:s*h,deallocator:.custom { _,_ in pool.recycle(texture) })
+                layers.append(GuestLayer(fields:f,data:data,shared:texture))
+            } else {
+                guard let data=readBytes(s*h) else {return nil}
+                if f[0]&1 != 0 || (w>0 && h>0) {layers.append(GuestLayer(fields:f,data:data))}
+            }
         }
         return layers
     }
@@ -165,12 +212,20 @@ final class LayerRenderer {
         var resolution=size
         enc.setVertexBytes(&resolution,length:8,index:1)
         var textures=[MTLTexture]()
+        var sharedData=[Data]()
         for layer in layers {
             let w=max(1,layer.width),h=max(1,layer.height)
-            guard let tex=pool.take(device,layer.format,w,h) else {continue}
-            textures.append(tex)
-            if !layer.data.isEmpty {
-                layer.data.withUnsafeBytes { tex.replace(region:MTLRegionMake2D(0,0,w,h),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:layer.stride) }
+            let tex:MTLTexture
+            if let shared=layer.shared {
+                tex=shared
+                sharedData.append(layer.data)
+            } else {
+                guard let upload=pool.take(device,layer.format,w,h) else {continue}
+                tex=upload
+                textures.append(tex)
+                if !layer.data.isEmpty {
+                    layer.data.withUnsafeBytes {tex.replace(region:MTLRegionMake2D(0,0,w,h),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:layer.stride)}
+                }
             }
             enc.setFragmentTexture(tex,index:0)
             layer.fields.withUnsafeBytes {
@@ -181,7 +236,9 @@ final class LayerRenderer {
         }
         enc.endEncoding()
         if let drawable { cmd.present(drawable) }
-        cmd.addCompletedHandler { [pool,textures] _ in pool.recycle(textures) }
+        cmd.addCompletedHandler { [pool,textures,sharedData] _ in
+            withExtendedLifetime(sharedData) {pool.recycle(textures)}
+        }
         cmd.commit()
         return cmd
     }
@@ -265,10 +322,11 @@ final class LayerRenderer {
         var yes:Int32=1
         setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,socklen_t(MemoryLayout<Int32>.size))
         socketFD=fd
+        let surfaces=SurfacePool(renderer.device)
         let pending=PendingFrame()
         let w=width,h=height
         DispatchQueue.global(qos:.userInteractive).async { [weak self] in
-            while let frame=GuestLayer.receive(fd,width:w,height:h) {
+            while let frame=GuestLayer.receive(fd,width:w,height:h,pool:surfaces) {
                 if pending.offer(frame) {
                     DispatchQueue.main.async { [weak self] in
                         if let latest=pending.take() {self?.updateScreen(latest)}

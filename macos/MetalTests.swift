@@ -57,6 +57,28 @@ import MetalKit
         check([base,GuestLayer(fields:crop,data:bytes)],[white,green,blue,white])
         let overlay=GuestLayer(fields:[3,0xff000000,Float(1).bitPattern,0,0,0,1,1,0,0,0,0,0,0,0,0],data:Data())
         check([base,overlay],[0xff000000,green,blue,white])
+        // Use the same socket receiver as the VM, with the two actual pitches.
+        let surfaces=SurfacePool(gpu)
+        for w in [720,1600] {
+            var fds:[Int32]=[-1,-1]
+            precondition(socketpair(AF_UNIX,SOCK_STREAM,0,&fds)==0)
+            defer {close(fds[0]);close(fds[1])}
+            var size:Int32=65536
+            let len=socklen_t(MemoryLayout<Int32>.size)
+            precondition(setsockopt(fds[0],SOL_SOCKET,SO_SNDBUF,&size,len)==0)
+            precondition(setsockopt(fds[1],SOL_SOCKET,SO_RCVBUF,&size,len)==0)
+            let width=UInt32(w)
+            let header:[UInt32]=[0x444d3031,width,2,1,2,0,Float(1).bitPattern,0,0,0,2,2,0,0,2,2,width,2,width*4,12]
+            var pixels=[UInt32](repeating:0,count:w*2)
+            pixels[0]=rows[0];pixels[1]=rows[1];pixels[w]=rows[4];pixels[w+1]=rows[5]
+            for _ in 0..<5 {
+                header.withUnsafeBytes{precondition(write(fds[0],$0.baseAddress!,$0.count)==$0.count)}
+                pixels.withUnsafeBytes{precondition(write(fds[0],$0.baseAddress!,$0.count)==$0.count)}
+                let frame=GuestLayer.receive(fds[1],width:w,height:2,pool:surfaces)!
+                check(frame,[red,green,blue,white])
+                print("Metal",w,"direct GPU surface",frame[0].shared != nil)
+            }
+        }
         print("Color channels, row padding, rotation, crop and solid overlay passed")
     }
 }

@@ -22,7 +22,8 @@ r=args.app/'Contents/Resources'
 log=out/'serial.log'
 disk=out/'test.qcow2'
 if not disk.exists():
-    subprocess.run(['qemu-img','create','-f','qcow2','-b',str(base.resolve()),'-F','raw' if base.suffix=='.raw' else 'qcow2',disk,'32G'],check=True)
+    size=json.loads(subprocess.check_output(['qemu-img','info','--output=json',str(base)]))['virtual-size']
+    subprocess.run(['qemu-img','create','-f','qcow2','-b',str(base.resolve()),'-F','raw' if base.suffix=='.raw' else 'qcow2',disk,str(max(32<<30,size))],check=True)
 w,h=(1600,1000) if desktop else (720,1440)
 with tempfile.TemporaryDirectory(dir='/tmp') as temp, log.open('wb') as stream:
     monitor=temp+'/qmp'
