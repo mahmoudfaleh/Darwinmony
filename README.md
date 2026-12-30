@@ -6,6 +6,10 @@ Darwinmony ports [NarYuki’s Droidmony](https://github.com/NarYuki/Droidmony) t
 
 [Build and prepare disks](macos/README.md) · [Development handoff](macos/HANDOFF.md) · [MatePad 12 X branch](https://github.com/mahmoudfaleh/Darwinmony/tree/kirin/matepad-12x)
 
+## Native runtime experiment
+
+The [Darwin runtime](macos/native/README.md) runs a trusted ARM64 Linux ELF test program directly on Apple silicon. It submitted a Vulkan compute shader to an M4 through MoltenVK and verified a 1080p buffer. Launching HarmonyOS still requires the VM backend.
+
 ## Start a VM
 
 1. Follow the [Mac guide](macos/README.md) to install dependencies and prepare your own authorized firmware. Firmware and user data are excluded.
@@ -19,9 +23,9 @@ Darwinmony ports [NarYuki’s Droidmony](https://github.com/NarYuki/Droidmony) t
 
 ## What works today
 
-Both profiles reached the setup wizard on Apple M4. Touch and mouse input opened language selection. The VM uses Droidmony’s setup profile and virtual Wi-Fi with shared internet. Completing the entire wizard, Huawei cloud services and compatibility with individual apps remain unverified. Tablet changes guest dimensions and density. Apps decide how to adapt.
+Local setup reached the Phone home screen and Desktop app grid on Apple M4. Touch input opened Settings on Phone. The VM uses Droidmony’s setup profile and virtual Wi-Fi with shared internet. Completing the entire wizard, Huawei cloud services and compatibility with individual apps remain unverified. Tablet changes guest dimensions and density. Apps decide how to adapt.
 
-The Mac reconstructs changed display blocks with Vulkan through MoltenVK and composites layers with Metal. Guest Vulkan still runs on the CPU through Lavapipe. Presentation follows the window’s monitor up to 120 Hz. Actual guest FPS can be much lower. PCM playback has transport tests but still needs listening tests in a guest app.
+The Mac reconstructs changed display blocks with Vulkan through MoltenVK and composites layers with Metal. Guest Vulkan still runs on the CPU through Lavapipe. Presentation follows the window’s monitor up to 120 Hz. Actual guest FPS can be much lower. Both VM audio drivers sent 48 kHz stereo PCM to the Mac playback engine. Speaker output and playback in individual apps still need listening tests.
 
 ## Source and license
 

@@ -182,6 +182,89 @@ if [ -x /root/system/bin/init ]; then
     account_ready() {
         busybox grep -q '"isCreateCompleted"[[:space:]]*:[[:space:]]*true' "$account" 2>/dev/null
     }
+    new_user=0
+    configured=0
+    local_setup=0
+    case " $cmd " in *" local_setup=1 "*) local_setup=1;; esac
+    # VM local setup, after the guest has created user 100. Only update
+    # first-run flags for the virtual device. No cloud or agreement records.
+    if [ "$local_setup" = 1 ] && account_ready && [ -x /root/system/bin/sqlite3 ]; then
+        # Keep both copies consistent before SettingsData opens them, as in Main.hibernate().
+        for name in settingsdata.db settingsdata_slave.db; do
+            db=/data/app/el1/0/database/com.ohos.settingsdata/entry/rdb/$name
+            [ -s "/root$db" ] || continue
+            status=$(/msh /root /system/bin/sqlite3 sqlite3 -bail "$db" "
+              BEGIN IMMEDIATE;
+              INSERT INTO SETTINGSDATA(KEYWORD,VALUE) VALUES('device_provisioned','1') ON CONFLICT(KEYWORD) DO UPDATE SET VALUE='1' WHERE VALUE='0';
+              INSERT INTO USER_SETTINGSDATA_SECURE_100(KEYWORD,VALUE) VALUES('user_setup_complete','1') ON CONFLICT(KEYWORD) DO UPDATE SET VALUE='1' WHERE VALUE='0';
+              COMMIT;
+              SELECT 'Local VM setup flags ready ($name) changed=' || changes() WHERE
+                EXISTS(SELECT 1 FROM SETTINGSDATA WHERE KEYWORD='device_provisioned' AND VALUE='1') AND
+                EXISTS(SELECT 1 FROM USER_SETTINGSDATA_SECURE_100 WHERE KEYWORD='user_setup_complete' AND VALUE='1');") || status=""
+            if [ -n "$status" ]; then
+                echo "$status"
+                if [ "$name" = settingsdata.db ]; then
+                    configured=1
+                    case "$status" in *changed=1) new_user=1;; esac
+                fi
+            else
+                echo "Local setup unavailable for $name"
+            fi
+        done
+    fi
+    # The rotating Phone welcome screen can leave a transient language behind.
+    # Follow an English host only on the transition out of incomplete setup.
+    case " $cmd " in
+      *" local_english=1 "*)
+        params=/root/data/service/el1/startup/parameters/public_persist_parameters
+        if [ "$profile" = phone ] && [ "$new_user" = 1 ] && [ -f "$params" ] &&
+           ! busybox grep -q '^persist.global.preferredLanguages=.' "$params"; then
+            # Parameter service restores its own persisted state during startup.
+            # Use its API after restore, before the launcher reads the locale.
+            (
+                attempts=120
+                while [ "$attempts" -gt 0 ]; do
+                    if busybox grep -q 'key: bootevent.renderservice.ready' /run/kmsg; then
+                        /msh /root /system/bin/param param set persist.global.locale en-US &&
+                        /msh /root /system/bin/param param set persist.global.language en &&
+                        echo "Local English setup requested"
+                        break
+                    fi
+                    busybox sleep 2
+                    attempts=$((attempts-1))
+                done
+            ) &
+        fi;;
+    esac
+    # SceneBoard also checks whether the first-run UI is enabled for this
+    # user. Keep the package, app data and ability definitions intact.
+    if [ "$profile" = phone ] && account_ready && [ -x /root/system/bin/sqlite3 ]; then
+        field='$.innerBundleUserInfos."com.huawei.hmos.hwstartupguide_100".bundleUserInfo'
+        for name in bmsdb.db bmsdb_slave.db; do
+            db=/data/service/el1/public/bms/bundle_manager_service/$name
+            marker=/root/data/.darwin-guide-$name
+            [ -s "/root$db" ] || continue
+            if [ "$local_setup" = 1 ] && [ "$configured" = 1 ]; then
+                before=true
+                after=false
+            elif [ "$local_setup" = 0 ] && [ -f "$marker" ]; then
+                before=false
+                after=true
+            else
+                continue
+            fi
+            changed=$(/msh /root /system/bin/sqlite3 sqlite3 -bail "$db" "
+              UPDATE installed_bundle SET VALUE=json_set(VALUE,'$field.enabled',json('$after'))
+              WHERE KEY='com.huawei.hmos.hwstartupguide'
+              AND json_extract(VALUE,'$field.userId')=100
+              AND json_type(VALUE,'$field.enabled')='$before';
+              SELECT changes();") || continue
+            if [ "$changed" = 1 ]; then
+                echo "VM setup guide enabled=$after ($name)"
+                if [ "$local_setup" = 1 ]; then busybox touch "$marker"; else busybox rm -f "$marker"; fi
+            fi
+        done
+    fi
     busybox rm -f "$setup"
     if ! account_ready && [ -d /root/sys_prod/etc/param ]; then
         echo hiviewdfx.appfreeze.filter_bundle_name=foundation >"$setup"
@@ -193,12 +276,15 @@ if [ -x /root/system/bin/init ]; then
         ) &
     elif [ "$profile" = phone ] && account_ready && [ -d /root/sys_prod/etc/param ]; then
         # A cold disk can take longer than SceneBoard's startup watchdog.
-        # Only extend startup for this bundle and only until the launcher is up.
+        # The launcher reports ready before its first icon and widget scan.
         echo hiviewdfx.appfreeze.filter_bundle_name=com.ohos.sceneboard >"$setup"
         (
             remaining=48
             while [ "$remaining" -gt 0 ]; do
-                busybox grep -q 'All boot events are fired' /run/kmsg && break
+                if busybox grep -q 'All boot events are fired' /run/kmsg; then
+                    if [ "$configured" = 1 ]; then busybox sleep 90; fi
+                    break
+                fi
                 busybox sleep 5
                 remaining=$((remaining-1))
             done

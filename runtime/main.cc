@@ -14,9 +14,7 @@ static int fmt(char*b,int cap,const char*f,va_list a){ int n=0; auto put=[&](cha
 void say(const char*f,...){ char b[700]; va_list a; va_start(a,f); int n=fmt(b,700,f,a); va_end(a); char p[300]; int d=2; if(rootlen){ memcpy(p,root,rootlen); memcpy(p+rootlen,"/../run/rt.log",15); d=(int)sc(N_openat,-100,(u64)p,02101|02000000,0600); if(d<0)d=2; } sc(N_write,d,(u64)b,n); if(d!=2)sc(N_close,d); }   // services close their stderr
 void die(const char*f,...){ char b[700]; va_list a; va_start(a,f); int n=fmt(b,699,f,a); va_end(a); b[n]='\n'; sc(N_write,2,(u64)b,n+1); for(;;)sc(N_exit_group,127); }
 
-struct Eh{ u8 id[16]; u16 type,mach; u32 ver; u64 entry,phoff,shoff; u32 flags; u16 ehsize,phsize,phnum,shsize,shnum,shstr; };
-struct Ph{ u32 type,flags; u64 off,va,pa,fsz,msz,align; };
-struct Img{ u64 entry,phdr,base; int phnum; char interp[200]; };
+#include "images.h"
 static i64 openg(const char*p){ char b[600]; if(rootlen+strlen(p)>=600)return -ENAMETOOLONG; memcpy(b,root,rootlen); memcpy(b+rootlen,p,strlen(p)+1); return sc(N_openat,-100,(u64)b,02000000); }
 static int load(const char*p,Img&r,bool libc){ i64 fd=openg(p); if(fd<0)return fd; Eh e; if(sc(N_pread,fd,(u64)&e,64,0)!=64||*(u32*)e.id!=0x464c457f||e.mach!=183||e.phnum>24){ sc(N_close,fd); return -8; }
   Ph h[24]; sc(N_pread,fd,(u64)h,e.phnum*56,e.phoff); u64 lo=~0ul,hi=0; r.interp[0]=0; r.phdr=0; for(int i=0;i<e.phnum;i++){ if(h[i].type==1){ if(h[i].va<lo)lo=h[i].va; if(h[i].va+h[i].msz>hi)hi=h[i].va+h[i].msz; } if(h[i].type==3&&h[i].fsz<200)sc(N_pread,fd,(u64)r.interp,h[i].fsz,h[i].off); }

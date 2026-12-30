@@ -9,6 +9,8 @@ p.add_argument('--base',type=Path)
 p.add_argument('--output',type=Path,required=True)
 p.add_argument('--app',type=Path,default=Path('/Applications/Darwinmony.app'))
 p.add_argument('--metal-probe',type=Path)
+p.add_argument('--local-setup',action='store_true',help='Set local first-run flags for an existing primary account in the test overlay')
+p.add_argument('--local-english',action='store_true',help='Request English during unfinished local Phone setup')
 p.add_argument('--diagnostic',action='store_true')
 p.add_argument('--wifi',action='store_true')
 resolution=p.add_mutually_exclusive_group()
@@ -40,6 +42,8 @@ with tempfile.TemporaryDirectory(dir='/tmp') as temp, log.open('wb') as stream:
     if args.hd: params+=' display1080=1'
     if args.performance: params+=' fastdisplay=1'
     if args.wifi: params+=' wifi=1'
+    if args.local_setup: params+=' local_setup=1'
+    if args.local_setup and args.local_english: params+=' local_english=1'
     if args.diagnostic: params+=' diagnostic=1'
     cmd=['qemu-system-aarch64','-machine','virt','-accel','hvf','-cpu','host',
          '-global','virtio-mmio.force-legacy=false','-m',str(args.ram)+'G','-smp',str(min(6,max(2,(os.cpu_count() or 4)-2))),

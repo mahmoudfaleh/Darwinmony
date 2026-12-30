@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+python3 setup-test.py
 W="${DROIDMONY_WORK:-$PWD/../build/mac}"
 swiftc Machines.swift MachineTests.swift -o "$W/MachineTests"
 "$W/MachineTests"
@@ -13,6 +14,7 @@ fi
 cd "${DROIDMONY_APP:-$PWD/../build/Darwinmony.app}/Contents"
 codesign --verify --deep --strict ..
 MacOS/Viewer --version
+DROIDMONY_MOLTENVK="$PWD/Frameworks/libMoltenVK.dylib" MacOS/msh-darwin Resources/arm64-probe.elf droidmony
 check_profile() {
   local profile="$1"
   shift

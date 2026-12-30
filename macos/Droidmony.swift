@@ -48,9 +48,14 @@ let package = "moe.n4tsu.ash"
         let display=MetalScreen(desktop:edition.pc,performance:performance,smooth:smooth,hd:hd,tablet:tablet)
         display?.audioEnabled=sound
         screen=display
+        var setupOption = ""
+        if !UserDefaults.standard.bool(forKey:"UseFirmwareWizard") {
+            setupOption = " local_setup=1"
+            if Locale.preferredLanguages.first?.hasPrefix("en-") == true { setupOption += " local_english=1" }
+        }
         let args = edition.bootArguments(full:full,headless:display != nil,performance:performance,hd:hd,tablet:tablet) + (display?.args ?? []) + [
             "-kernel",bundle+"Resources/linux","-initrd",bundle+"Resources/initrd",
-            "-append","console=ttyAMA0 quiet panic=1 container=1 grow=1 wifi=1 profile="+edition.rawValue.lowercased()+(display?.tablet==true ? " tablet=1":display?.hd==true ? " display1080=1":display?.fast==true ? " fastdisplay=1":"")]
+            "-append","console=ttyAMA0 quiet panic=1 container=1 grow=1 wifi=1"+setupOption+" profile="+edition.rawValue.lowercased()+(display?.tablet==true ? " tablet=1":display?.hd==true ? " display1080=1":display?.fast==true ? " fastdisplay=1":"")]
         run("Local VM",bin+"qemu-system-aarch64",args)
         if task != nil {
             display?.onClose={ [weak self] in self?.stop() }
