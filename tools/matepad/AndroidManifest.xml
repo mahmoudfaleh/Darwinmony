@@ -1,6 +1,6 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.darwinmony.probe" android:versionCode="2" android:versionName="2">
-    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="31"/>
-    <application android:label="MatePad GPU Check" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.darwinmony.probe" android:versionCode="3" android:versionName="3">
+    <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="31"/>
+    <application android:label="Malemony · Display test" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
         <activity android:name=".Check" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

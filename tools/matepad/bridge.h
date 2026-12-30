@@ -7,6 +7,8 @@
 
 // The producer owns the original allocation. Vulkan receives the complete
 // native handle, never an assumed single dma-buf or a linear row layout.
+extern "C" AHardwareBuffer* allocate_screen();
+extern "C" const char* test_composer();
 struct Bridge {
     AHardwareBuffer *original{}, *received{};
     AHardwareBuffer_Desc desc{};
@@ -18,13 +20,9 @@ struct Bridge {
 
     bool allocate(string& out) {
         uint32_t bytes=d_row(width*4,4);
-        desc.width=bytes/4;
-        desc.height=(((bytes*height+4095)&~4095u)+D_META+bytes-1)/bytes;
-        desc.layers=1;
-        desc.format=AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
-        desc.usage=0x22|0x100|0x200|0x800; // native/screen.cc, uncached
-        int err=AHardwareBuffer_allocate(&desc,&original);
-        if(err) { out+="Display allocation "+to_string(err)+"\n"; return false; }
+        original=allocate_screen();
+        if(!original){ out+="Display socket allocation failed\n"; return false; }
+        int err=0;
         AHardwareBuffer_describe(original,&desc);
         out+="Display stride "+to_string(desc.stride*4)+" / expected "+to_string(bytes)+" bytes\n";
         if(desc.stride*4!=bytes) out+="Guest stride mismatch\n";

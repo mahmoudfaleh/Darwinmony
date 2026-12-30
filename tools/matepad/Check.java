@@ -1,54 +1,67 @@
 package org.darwinmony.probe;
 
-import android.app.*;
-import android.os.*;
+import android.app.Activity;
+import android.os.Bundle;
+import android.view.*;
 import android.widget.*;
 import android.content.*;
-import java.io.File;
 
-public class Check extends Activity {
+public class Check extends Activity implements SurfaceHolder.Callback {
     private static native String probe();
+    private static native void attach(Surface surface,int width,int height);
+    private static boolean started;
+    private static volatile String result="Waiting for surface…";
+    private TextView report;
+    private static final String title="Malemony · Composer test 3\n";
+    private final Runnable refresh=new Runnable(){
+        public void run(){
+            report.setText(title+result);
+            if(result.endsWith("…")) report.postDelayed(this,500);
+        }
+    };
 
     public void onCreate(Bundle state) {
         super.onCreate(state);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(36,48,36,36);
-        TextView report = new TextView(this);
-        report.setTextSize(17);
+        panel.setPadding(32,32,32,32);
+        report = new TextView(this);
+        report.setTextSize(16);
         report.setTextIsSelectable(true);
         Button copy = new Button(this);
-        copy.setText("Copy report");
+        copy.setText("Copy Malemony report");
         copy.setOnClickListener(v -> {
             getSystemService(ClipboardManager.class).setPrimaryClip(
-                ClipData.newPlainText("GPU check",report.getText()));
+                ClipData.newPlainText("Malemony",report.getText()));
             Toast.makeText(this,"Report copied",Toast.LENGTH_SHORT).show();
         });
         panel.addView(copy);
-        panel.addView(report);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(panel);
-        setContentView(scroll);
-        String info = "MatePad GPU Check v2  /  Android host\n" + Build.MODEL +
-            " · API " + Build.VERSION.SDK_INT + " · " + Build.SUPPORTED_ABIS[0] +
-            "\nKernel " + System.getProperty("os.version") + "\n";
-        if (Build.VERSION.SDK_INT >= 31) info += "SoC " + Build.SOC_MODEL + "\n";
-        else info += "Below Droidmony minimum API 31\n";
-        for (String name : new String[]{"mali0","kgsl-3d0","hvgr","hvgr0","dri/renderD128"}) {
-            File f = new File("/dev/"+name);
-            info += name + (f.canRead() && f.canWrite() ? " R/W" :
-                f.exists() ? " restricted" : " hidden or absent") + "\n";
-        }
-        final String header = info + "\nGuest driver unverified\n\n";
-        report.setText(header+"Checking Vulkan…");
+        TextView hint=new TextView(this);
+        hint.setText("A magenta rectangle should appear below. Keep this screen open.");
+        panel.addView(hint);
+        SurfaceView preview=new SurfaceView(this);
+        panel.addView(preview,-1,(int)(160*getResources().getDisplayMetrics().density));
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(report);
+        panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(panel);
+        try {
+            System.loadLibrary("probe");
+            preview.getHolder().addCallback(this);
+        } catch(LinkageError e){ result="Native library load failed: "+e.getMessage(); }
+        refresh.run();
+    }
+    public void surfaceCreated(SurfaceHolder holder){}
+    public void surfaceChanged(SurfaceHolder holder,int format,int w,int h){
+        attach(holder.getSurface(),w,h);
+        if(started)return;
+        started=true;
+        result="Testing shared Vulkan image and release fences…";
         new Thread(() -> {
-            String result;
-            try {
-                System.loadLibrary("probe");
-                result = probe();
-            } catch (LinkageError e) { result = "Unable to load Vulkan probe"; }
-            final String text = header + result;
-            runOnUiThread(() -> report.setText(text));
+            try { result=probe(); }
+            catch(LinkageError e){ result="Native test failed: "+e.getMessage(); }
         }).start();
     }
+    public void surfaceDestroyed(SurfaceHolder holder){ attach(null,0,0); }
+    protected void onDestroy(){ report.removeCallbacks(refresh); super.onDestroy(); }
 }

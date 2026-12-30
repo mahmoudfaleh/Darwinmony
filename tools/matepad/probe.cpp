@@ -241,6 +241,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_darwinmony_probe_Check_probe(JNIEn
     t.shared=true;
     t.out=renderer()+"\n";
     if(!t.run()) t.out+="Shared Vulkan test did not pass";
+    else t.out+=test_composer();
     return env->NewStringUTF(t.out.c_str());
 }
 #else
