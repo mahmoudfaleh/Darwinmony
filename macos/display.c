@@ -120,6 +120,7 @@ static void paint(DLayer *l) {
     }
 }
 #include "metal.h"
+#include "sound.h"
 static int hz=60;
 static int serve(int s) {
     DMsg m={};
@@ -139,15 +140,19 @@ static int serve(int s) {
     if(n<(ssize_t)D_HEAD) return 0;
     switch(m.type){
     case D_DISPLAY:
-        composer=s;m.type=D_HELLO;m.w=width;m.h=height;m.hz=hz;m.dpi=width==384?171:width==896?90:width>height?160:320;
+        composer=s;m.type=D_HELLO;m.w=width;m.h=height;m.hz=hz;m.dpi=width==800?160:width==1080?480:width==1920?192:width==384?171:width==896?90:width>height?160:320;
         reply(s,&m,-1);printf("Display connected %dx%d\n",width,height);break;
     case D_ALLOC:case D_PLAIN:allocate(s,&m);break;
     case D_FREE:release(lookup(m.seq));break;
+    case D_AUDIO:audio_open(s,&m);break;
     case D_POWER:case D_LIGHT:break; /* Panel state notifications share the composer socket. */
     case D_SHOW:
         if(m.n>D_MAXL || n<(ssize_t)(D_HEAD+m.n*sizeof(DLayer)))return 0;
         if(port>=0){
-            if(!transmit(&m)){perror("Metal stream");exit(1);}
+            pthread_mutex_lock(&stream_lock);
+            bool sentFrame=transmit(&m);
+            pthread_mutex_unlock(&stream_lock);
+            if(!sentFrame){perror("Metal stream");exit(1);}
             static int sent;
             if(!sent++)puts("First Metal submission");
             m.type=D_DONE;reply(s,&m,-1);break;
@@ -176,6 +181,8 @@ int main(int argc,char **argv){
         paint(&layer);
         u32 readback=0;
         if(pwrite(fb,pixels,bytes,0)!=(ssize_t)bytes||pread(fb,&readback,4,0)!=4||readback!=0xff112233)return 1;
+        if(!playback_test())return 1;
+        puts("Audio ring readback passed");
         printf("Framebuffer readback passed %dx%d\n",width,height);
         return 0;
     }
@@ -198,10 +205,16 @@ int main(int argc,char **argv){
     u64 next=0;
     for(;;){
         u64 now=clock_ns();
+        int requested=__atomic_load_n(&panel_hz,__ATOMIC_RELAXED);
+        if(requested && hz!=requested){
+            hz=requested;
+            printf("Panel refresh %d Hz\n",hz);
+            next=now;
+        }
         if(now>=next){
             if(composer>=0){DMsg beat={.type=D_VSYNC,.seq=now};reply(composer,&beat,-1);}
             u64 interval=1000000000/hz;
-            next=(now-next>interval)?now+interval:next+interval;
+            next=(now-next>=interval)?now+interval:next+interval;
         }
         struct timespec wait={0,(long)(next-now)};
         if(ppoll(clients,count,&wait,NULL)<=0)continue;

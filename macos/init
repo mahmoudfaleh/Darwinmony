@@ -58,6 +58,15 @@ if [ -x /root/system/bin/init ]; then
     for d in log mnt/sandbox mnt/data updater eng_system eng_chipset module_update dev/unix/socket dev/memcg dev/cpuset dev/cpuctl dev/__parameters__ dev/msh storage config cust data tmp sys; do
         busybox mkdir -p "/root/$d"
     done
+    # Apply the same virtual guest setup profile as upstream Main.cable().
+    # Scope it to the mounted guest for this boot, preserving the base image.
+    guide=/root/sys_prod/etc/oobe
+    if [ -d /root/sys_prod/etc ] && [ -s /guest-guide.json ]; then
+        busybox mkdir -p "$guide"
+        busybox touch "$guide/oobe_page.json" &&
+            busybox mount -o bind /guest-guide.json "$guide/oobe_page.json" &&
+            echo 'Droidmony guest setup profile mounted'
+    fi
     # The chipset services also load libraries by relative path. Their
     # working directory is the physical sandbox, outside msh's virtual mounts.
     libs=/root/mnt/sandbox/chipset/system/lib64
@@ -74,6 +83,11 @@ if [ -x /root/system/bin/init ]; then
     dpi=320
     [ "$profile" = desktop ] && dpi=160
     case "$cmd" in
+        *tablet=1*) dpi=160;;
+        *display1080=1*)
+            dpi=480
+            [ "$profile" = desktop ] && dpi=192
+            echo "1080p display at $dpi dpi";;
         *fastdisplay=1*)
             dpi=171
             [ "$profile" = desktop ] && dpi=90
@@ -136,6 +150,7 @@ if [ -x /root/system/bin/init ]; then
             /input &
         fi
     fi
+    busybox cp /audio.so /root/vendor/lib64/libaudio_primary_impl.z.so || fail "Audio driver"
     busybox cp /composer.so /root/vendor/lib64/libdisplay_composer_vdi_impl.z.so
     busybox cp /gralloc.so /root/vendor/lib64/passthrough/indirect/libdisplay_buffer_vdi_impl.z.so
     busybox cp /vulkan.msh.so /root/vendor/lib64/passthrough/vulkan.msh.so

@@ -11,7 +11,7 @@ done
 cp="$K/lib/kotlin-test.jar:$K/lib/kotlin-test-junit.jar:$W/junit-4.13.2.jar:$W/hamcrest-core-1.3.jar"
 "$K/bin/kotlinc" shared/src/{commonMain,jvmMain,commonTest,jvmTest}/kotlin/*.kt -cp "$cp" -d "$W/shared-tests.jar"
 cp="$W/shared-tests.jar:$K/lib/kotlin-stdlib.jar:$cp"
-java -cp "$cp" org.junit.runner.JUnitCore droidmony.Tests NetTest droidmony.UpgradeTest ChipTest droidmony.SignerTest
+java -cp "$cp" org.junit.runner.JUnitCore droidmony.Tests NetTest droidmony.UpgradeTest ChipTest droidmony.SignerTest droidmony.LanHttpTest
 if [[ ${1:-} == --online ]]; then
     base=https://update.dbankcdn.com/download/data/pub_13/HWHOTA_hota_900_9
     java -cp "$cp" droidmony.TryKt "$base/6e/v3/v8JuxUb2TBejup8P2vgrrQ/full/update_full_base.zip" | tee "$W/phone.txt"

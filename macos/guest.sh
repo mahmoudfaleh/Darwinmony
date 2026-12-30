@@ -36,3 +36,7 @@ stub libc.so malloc free
 "$ZIG" ld.lld -shared -Bsymbolic --eh-frame-hdr -z max-page-size=16384 -soname libdisplay_composer_vdi_impl.z.so cross/composer.o cross/libhilog.so cross/libc++.so cross/libc.so -o ram/composer.so
 "$ZIG" cc -target aarch64-linux-musl -static -O2 "$src/input.c" -o ram/input
 cp "$src/input.sh" ram/
+
+compile_driver -c "$src/../drivers/audio/audio.cc" -o cross/audio.o
+"$ZIG" ld.lld -shared -Bsymbolic --eh-frame-hdr -z max-page-size=16384 -soname libaudio_primary_impl.z.so cross/audio.o cross/libhilog.so cross/libc++.so cross/libc.so -o ram/audio.so
+python3 "$src/setup-guide.py" ram/guest-guide.json

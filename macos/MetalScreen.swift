@@ -1,5 +1,71 @@
 import AppKit
 import MetalKit
+import AVFoundation
+
+// Consume Droidmony's PCM frames, never microphone input. A slow audio
+// device must not stall the socket reader or accumulate unbounded latency.
+final class GuestSound {
+    private let engine=AVAudioEngine()
+    private let player=AVAudioPlayerNode()
+    private let slots=DispatchSemaphore(value:10)
+    private var rate:UInt32=0
+    private var retryAfter=0.0
+    var enabled=true
+    private(set) var received=0
+    init(){engine.attach(player)}
+    deinit {player.stop();engine.stop()}
+    static func buffer(_ data:Data,rate:UInt32,layout:UInt32)->AVAudioPCMBuffer? {
+        let channels=Int(layout>>8),kind=layout&255
+        guard (1...8).contains(channels),(1...4).contains(kind),(8000...192000).contains(rate) else{return nil}
+        let bytes=kind==1 ? 2:kind==3 ? 3:4
+        let stride=channels*bytes,frames=data.count/stride
+        guard frames>0,frames<=Int(rate)/10,data.count==frames*stride,
+              let format=AVAudioFormat(standardFormatWithSampleRate:Double(rate),channels:2),
+              let result=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(frames)),
+              let samples=result.floatChannelData else{return nil}
+        result.frameLength=AVAudioFrameCount(frames)
+        data.withUnsafeBytes { (p:UnsafeRawBufferPointer) in
+            for i in 0..<frames {
+                for channel in 0..<2 {
+                    let off=i*stride+min(channel,channels-1)*bytes
+                    let sample:Float
+                    switch kind {
+                    case 1: sample=Float(p.loadUnaligned(fromByteOffset:off,as:Int16.self))/32768
+                    case 2: sample=p.loadUnaligned(fromByteOffset:off,as:Float.self)
+                    case 3:
+                        let x=Int32(p[off])<<8 | Int32(p[off+1])<<16 | Int32(p[off+2])<<24
+                        sample=Float(x)/2147483648
+                    default: sample=Float(p.loadUnaligned(fromByteOffset:off,as:Int32.self))/2147483648
+                    }
+                    samples[channel][i]=sample.isFinite ? min(1,max(-1,sample)):0
+                }
+            }
+        }
+        return result
+    }
+    func accept(_ data:Data,rate:UInt32,layout:UInt32) {
+        guard let pcm=Self.buffer(data,rate:rate,layout:layout) else{return}
+        received+=1
+        guard enabled,ProcessInfo.processInfo.systemUptime>=retryAfter else{return}
+        if self.rate != rate || !engine.isRunning {
+            player.stop()
+            engine.stop()
+            engine.disconnectNodeOutput(player)
+            engine.connect(player,to:engine.mainMixerNode,format:pcm.format)
+            do {try engine.start()} catch {
+                retryAfter=ProcessInfo.processInfo.systemUptime+5
+                print("Playback unavailable",error)
+                return
+            }
+            self.rate=rate
+            player.play()
+            print("Mac playback started",rate)
+        }
+        guard slots.wait(timeout:.now()) == .success else{return}
+        player.scheduleBuffer(pcm,completionCallbackType:.dataPlayedBack){ [slots] _ in slots.signal() }
+    }
+}
+
 
 // Per-connection state. Only the socket reader touches the reconstruction
 // queue. A completed snapshot stays immutable until Metal releases it.
@@ -57,6 +123,7 @@ final class FrameRestore {
 final class SurfacePool: @unchecked Sendable {
     let device:MTLDevice
     let restore=FrameRestore()
+    let sound=GuestSound()
     private let lock=NSLock()
     private var idle=[MTLTexture]()
     private var bytes=0
@@ -129,7 +196,14 @@ struct GuestLayer {
                 (0..<count).map { b.loadUnaligned(fromByteOffset:4*$0,as:UInt32.self) }
             }
         }
-        guard let head=words(4), head[0]==0x444d3031, head[1]==width, head[2]==height, head[3]<=12 else { return nil }
+        guard var head=words(4) else{return nil}
+        while head[0]==0x444d4131 {
+            guard head[3]>0,head[3]<=65536,let packet=readBytes(Int(head[3])) else{return nil}
+            pool?.sound.accept(packet,rate:head[1],layout:head[2])
+            guard let next=words(4) else{return nil}
+            head=next
+        }
+        guard head[0]==0x444d3031, head[1]==width, head[2]==height, head[3]<=12 else { return nil }
         var layers=[GuestLayer](), budget=128*1024*1024
         for plane in 0..<head[3] {
             guard let f=words(16) else { return nil }
@@ -435,16 +509,111 @@ struct MotionQueue {
         ["-device","virtio-serial-device","-chardev","socket,id=video,path="+path+",server=on,wait=off",
          "-device","virtserialport,chardev=video,name=darwinmony.frames"]
     }
+    let hd:Bool
+    let tablet:Bool
+    var audioEnabled=true
+    private var loadingView:NSView?
+    private var statusLabel:NSTextField?
+    private var bootStep=0
+    private var lastRate=0
+    static func limit(_ rate:Double, fallback:Int)->Int {
+        let hz=rate.isFinite && rate>=1 ? Int(min(120,rate).rounded()) : fallback
+        return min(120,max(1,hz>0 ? hz:60))
+    }
+    func refreshMonitor(){
+        guard let screen=panel?.screen ?? NSScreen.main else {return}
+        let id=(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        let rate=id.flatMap{CGDisplayCopyDisplayMode($0)?.refreshRate} ?? 0
+        setRefresh(Self.limit(rate,fallback:screen.maximumFramesPerSecond))
+    }
+    func setRefresh(_ hz:Int){
+        let rate=min(120,max(1,hz))
+        preferredFramesPerSecond=rate
+        guard socketFD>=0,rate != lastRate else{return}
+        send(-1,1,Int32(rate))
+        lastRate=rate
+    }
+    func windowDidChangeScreen(_ notification:Notification){refreshMonitor()}
+    @objc private func displayChanged(_ notification:Notification){refreshMonitor()}
+    func showLoading(){
+        let box=NSView(frame:bounds)
+        box.autoresizingMask=[.width,.height]
+        box.wantsLayer=true
+        box.layer?.backgroundColor=NSColor(calibratedWhite:0.065,alpha:1).cgColor
+        let icon=NSImageView(image:NSApplication.shared.applicationIconImage)
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.widthAnchor.constraint(equalToConstant:82).isActive=true
+        icon.heightAnchor.constraint(equalToConstant:82).isActive=true
+        let name=NSTextField(labelWithString:guestName)
+        name.font = .systemFont(ofSize:21,weight:.semibold)
+        name.textColor = .white
+        let label=NSTextField(labelWithString:"Starting the virtual machine…")
+        label.textColor = NSColor(white:0.8,alpha:1)
+        label.font = .systemFont(ofSize:13)
+        statusLabel=label
+        let spinner=NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isIndeterminate=true
+        spinner.appearance=NSAppearance(named:.darkAqua)
+        spinner.startAnimation(nil)
+        let line=NSStackView(views:[spinner,label])
+        line.alignment = .centerY
+        let stack=NSStackView(views:[icon,name,line])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing=12
+        stack.translatesAutoresizingMaskIntoConstraints=false
+        box.addSubview(stack)
+        NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo:box.centerXAnchor),
+                                     stack.centerYAnchor.constraint(equalTo:box.centerYAnchor)])
+        addSubview(box)
+        loadingView=box
+    }
+    func bootProgress(_ log:String){
+        guard let statusLabel else {return}
+        let steps=[("Darwinmony /","Starting Linux…"),("msh: ready","Preparing HarmonyOS…"),
+                   ("Starting HarmonyOS init","Starting system services…"),("Display connected","Connecting the display…"),
+                   ("bootevent.launcher.ready","Opening the launcher…"),("All boot events are fired","Waiting for the first picture…")]
+        for (i,step) in steps.enumerated() where i+1>bootStep && log.contains(step.0) {
+            bootStep=i+1
+            statusLabel.stringValue=step.1
+        }
+    }
+    static func hasPicture(_ frame:[GuestLayer])->Bool {
+        for l in frame {
+            if l.fields[0]&1 != 0 && l.fields[1]&0xffffff != 0 {return true}
+            if l.data.withUnsafeBytes({ (p:UnsafeRawBufferPointer) in
+                var hits=0
+                // Ignore black scanout and a lone status strip during cold boot.
+                for i in stride(from:(p.count/10)&(~3),to:max(0,p.count-3),by:196) {
+                    if p[i]>8 || p[i+1]>8 || p[i+2]>8 {
+                        hits+=1
+                        if hits>=4 {return true}
+                    }
+                }
+                return false
+            }) {return true}
+        }
+        return false
+    }
+    private func dismissLoading(){
+        loadingView?.removeFromSuperview()
+        loadingView=nil
+        statusLabel=nil
+    }
     let fast:Bool
     let smooth:Bool
     private var motion=MotionQueue()
-    init?(desktop:Bool,performance:Bool=false,smooth:Bool=false) {
+    init?(desktop:Bool,performance:Bool=false,smooth:Bool=false,hd:Bool=false,tablet:Bool=false) {
+        self.tablet=tablet
+        self.hd=hd
         self.smooth=smooth
         fast=performance
         guard let d=MTLCreateSystemDefaultDevice(), let r=LayerRenderer(d) else {return nil}
         renderer=r
-        width=performance ? (desktop ? 896:384):(desktop ? 1600:720)
-        height=performance ? (desktop ? 560:768):(desktop ? 1000:1440)
+        width=tablet ? (desktop ? 1280:800):hd ? (desktop ? 1920:1080):performance ? (desktop ? 896:384):(desktop ? 1600:720)
+        height=tablet ? (desktop ? 800:1280):hd ? (desktop ? 1080:1920):performance ? (desktop ? 560:768):(desktop ? 1000:1440)
         directory=URL(fileURLWithPath:"/tmp/dm-"+UUID().uuidString)
         do {try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])}
         catch { return nil }
@@ -453,6 +622,7 @@ struct MotionQueue {
         enableSetNeedsDisplay=true
         colorPixelFormat = .bgra8Unorm
         clearColor=MTLClearColorMake(0,0,0,1)
+        (layer as? CAMetalLayer)?.displaySyncEnabled=true
         preferredFramesPerSecond=120
         (layer as? CAMetalLayer)?.maximumDrawableCount=3
     }
@@ -471,7 +641,10 @@ struct MotionQueue {
         w.contentView=self
         w.contentAspectRatio=size
         w.delegate=self
+        showLoading()
         w.center()
+        NotificationCenter.default.addObserver(self,selector:#selector(displayChanged(_:)),name:NSApplication.didChangeScreenParametersNotification,object:nil)
+        refreshMonitor()
         w.makeKeyAndOrderFront(nil)
         w.makeFirstResponder(self)
         if full { w.toggleFullScreen(nil) }
@@ -489,14 +662,16 @@ struct MotionQueue {
         }
         if status != 0 {
             if fd>=0 {Darwin.close(fd)}
-            guard attempt<240 else {panel?.title="Display unavailable"; return}
+            guard attempt<240 else {statusLabel?.stringValue="Display unavailable. Check Diagnostics.";panel?.title="Display unavailable"; return}
             DispatchQueue.main.asyncAfter(deadline:.now()+0.05){[weak self] in self?.connect(attempt+1)}
             return
         }
         var yes:Int32=1
         setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,socklen_t(MemoryLayout<Int32>.size))
         socketFD=fd
+        refreshMonitor()
         let surfaces=SurfacePool(renderer.device)
+        surfaces.sound.enabled=audioEnabled
         let pending=PendingFrame()
         let w=width,h=height
         DispatchQueue.global(qos:.userInteractive).async { [weak self] in
@@ -509,13 +684,14 @@ struct MotionQueue {
             }
             DispatchQueue.main.sync {
                 self?.socketFD = -1
-                if self?.stopping==false {self?.panel?.title="Guest display disconnected"}
+                if self?.stopping==false {self?.statusLabel?.stringValue="Display disconnected. Check Diagnostics.";self?.panel?.title="Guest display disconnected"}
             }
             Darwin.close(fd)
         }
     }
     func updateScreen(_ frame:[GuestLayer]){
         guard !stopping else{return}
+        if loadingView != nil && Self.hasPicture(frame){dismissLoading()}
         if frame.count==frameData.count && zip(frame,frameData).allSatisfy({$0.fields==$1.fields && $0.data==$1.data}) {return}
         if smooth {
             motion.push(frame,at:ProcessInfo.processInfo.systemUptime)
@@ -555,6 +731,8 @@ struct MotionQueue {
     func finish(){
         releaseMouse()
         stopping=true
+        NotificationCenter.default.removeObserver(self,name:NSApplication.didChangeScreenParametersNotification,object:nil)
+        dismissLoading()
         isPaused=true
         if socketFD>=0 {shutdown(socketFD,SHUT_RDWR)}
         panel?.delegate=nil

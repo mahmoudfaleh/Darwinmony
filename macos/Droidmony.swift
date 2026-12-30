@@ -23,8 +23,11 @@ let package = "moe.n4tsu.ash"
     static var reserved = Set<String>()
     init(_ item: Machine) {
         edition = item
+        _sound = AppStorage(wrappedValue:true,item.id+".playback")
         _smooth = AppStorage(wrappedValue:false,item.id+".smooth")
-        _performance = AppStorage(wrappedValue:true,item.id+".performance")
+        let defaults=UserDefaults.standard
+        displayPreset=defaults.string(forKey:item.id+".displayPreset") ??
+            ((defaults.object(forKey:item.id+".performance") as? Bool)==false ? "native":"fast")
         _capture = AppStorage(wrappedValue:true,item.id+".capture")
         _audio = AppStorage(wrappedValue:true,item.id+".audio")
         _fps = AppStorage(wrappedValue:60,item.id+".fps")
@@ -42,11 +45,12 @@ let package = "moe.n4tsu.ash"
             log = "Local system image unavailable. Check Files/Droidmony/Images/" + edition.baseName + ".qcow2 and the VM disk."
             return
         }
-        let display=MetalScreen(desktop:edition.pc,performance:performance,smooth:smooth)
+        let display=MetalScreen(desktop:edition.pc,performance:performance,smooth:smooth,hd:hd,tablet:tablet)
+        display?.audioEnabled=sound
         screen=display
-        let args = edition.bootArguments(full:full,headless:display != nil,performance:performance) + (display?.args ?? []) + [
+        let args = edition.bootArguments(full:full,headless:display != nil,performance:performance,hd:hd,tablet:tablet) + (display?.args ?? []) + [
             "-kernel",bundle+"Resources/linux","-initrd",bundle+"Resources/initrd",
-            "-append","console=ttyAMA0 quiet panic=1 container=1 grow=1 wifi=1 profile="+edition.rawValue.lowercased()+(display?.fast==true ? " fastdisplay=1":"")]
+            "-append","console=ttyAMA0 quiet panic=1 container=1 grow=1 wifi=1 profile="+edition.rawValue.lowercased()+(display?.tablet==true ? " tablet=1":display?.hd==true ? " display1080=1":display?.fast==true ? " fastdisplay=1":"")]
         run("Local VM",bin+"qemu-system-aarch64",args)
         if task != nil {
             display?.onClose={ [weak self] in self?.stop() }
@@ -60,7 +64,13 @@ let package = "moe.n4tsu.ash"
     @Published var log = ""
     @Published var settings = false
     @AppStorage("smooth") var smooth = false
-    @AppStorage("performance") var performance = true
+    @Published var displayPreset:String {
+        didSet {UserDefaults.standard.set(displayPreset,forKey:edition.id+".displayPreset")}
+    }
+    var performance:Bool {displayPreset=="fast"}
+    var tablet:Bool {displayPreset=="tablet"}
+    @AppStorage("playback") var sound=true
+    var hd:Bool {displayPreset=="hd"}
     @AppStorage("capture") var capture = true
     @AppStorage("audio") var audio = true
     @AppStorage("fps") var fps = 60
@@ -107,7 +117,10 @@ let package = "moe.n4tsu.ash"
                 let data = handle.availableData
                 if data.isEmpty { break }
                 let line = String(decoding:data, as:UTF8.self)
-                DispatchQueue.main.async { self.log = String((self.log + line).suffix(12000)) }
+                DispatchQueue.main.async {
+                    self.log = String((self.log + line).suffix(12000))
+                    self.screen?.bootProgress(self.log)
+                }
             }
             process.waitUntilExit()
             DispatchQueue.main.async {
@@ -191,14 +204,22 @@ let package = "moe.n4tsu.ash"
     @Published var sessions: [Manager]
     @Published var selected: Manager?
     @Published var creating = false
+    @Published var loading=false
     init() {
-        let all = store.load().map { Manager($0) }
-        sessions = all
-        selected = all.first
+        sessions=[]
+        reload()
     }
     func reload() {
-        for item in store.load() where !sessions.contains(where: { $0.edition.id == item.id }) {
-            sessions.append(Manager(item))
+        guard !loading else {return}
+        loading=true
+        let source=store
+        Task {
+            let items=await Task.detached(priority:.userInitiated) {source.load()}.value
+            for item in items where !sessions.contains(where: { $0.edition.id == item.id }) {
+                sessions.append(Manager(item))
+            }
+            if selected==nil {selected=sessions.first}
+            loading=false
         }
     }
     func add(_ name: String, pc: Bool, ram: Int, storage: Int) throws {
@@ -354,11 +375,17 @@ struct Library: View {
         VStack(spacing:0) {
             row("Status","info.circle",m.idle ? (e.ready ? "Stopped" : "Waiting for system image") : m.busy)
             row("Architecture","cpu","ARM64 · Apple Hypervisor")
-            row("Display","display",m.performance ? (e.pc ? "896 × 560" : "384 × 768") : (e.pc ? "1600 × 1000" : "720 × 1440"))
-            HStack {
-                Toggle("Performance mode",isOn:$m.performance)
-                    .help("Use a smaller guest display and scale it on the GPU. Turn off to restore full resolution.")
+            HStack(spacing:13) {
+                Image(systemName:"display").frame(width:20)
+                Text("Display").fontWeight(.semibold)
+                Picker("Display",selection:$m.displayPreset) {
+                    Text(e.pc ? "Performance · 896 × 560" : "Performance · 384 × 768").tag("fast")
+                    Text(e.pc ? "Standard · 1600 × 1000" : "Standard · 720 × 1440").tag("native")
+                    Text(e.pc ? "Tablet · 1280 × 800" : "Tablet · 800 × 1280").tag("tablet")
+                    Text(e.pc ? "1080p · 1920 × 1080" : "1080p · 1080 × 1920").tag("hd")
+                }.labelsHidden().fixedSize()
                 Spacer()
+                Toggle("Sound",isOn:$m.sound).help("Play guest audio on the Mac")
                 Toggle("Smooth motion",isOn:$m.smooth)
                     .help("Metal estimates intermediate frames between updates. Adds 25 ms of delay and may introduce artifacts.")
             }
@@ -460,7 +487,13 @@ struct Library: View {
     var body: some Scene {
         Window("Darwinmony",id:"library") {
             Group {
-                if let selected = machines.selected {
+                if machines.loading && machines.sessions.isEmpty {
+                    VStack(spacing:14) {
+                        ProgressView()
+                        Text("Opening the VM library").font(.headline)
+                        Text("Allow access to the Files drive if macOS asks.").foregroundStyle(.secondary)
+                    }.frame(minWidth:810,minHeight:580)
+                } else if let selected = machines.selected {
                     Library(machines:machines,m:selected)
                 } else {
                     NavigationSplitView {

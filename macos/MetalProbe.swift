@@ -7,8 +7,10 @@ import CoreImage
         let path=CommandLine.arguments[1],desktop=CommandLine.arguments[2]=="desktop"
         let file=URL(fileURLWithPath:CommandLine.arguments[3])
         let fast=CommandLine.arguments.contains("--performance")
-        let w=fast ? (desktop ? 896:384):(desktop ? 1600:720)
-        let h=fast ? (desktop ? 560:768):(desktop ? 1000:1440)
+        let tablet=CommandLine.arguments.contains("--tablet")
+        let hd=CommandLine.arguments.contains("--1080p")
+        let w=tablet ? (desktop ? 1280:800):hd ? (desktop ? 1920:1080):fast ? (desktop ? 896:384):(desktop ? 1600:720)
+        let h=tablet ? (desktop ? 800:1280):hd ? (desktop ? 1080:1920):fast ? (desktop ? 560:768):(desktop ? 1000:1440)
         guard let device=MTLCreateSystemDefaultDevice(),let renderer=LayerRenderer(device) else {exit(1)}
         let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:w,height:h,mipmapped:false)
         desc.usage=[.shaderRead,.renderTarget]
@@ -21,6 +23,9 @@ import CoreImage
         withUnsafeMutableBytes(of:&addr.sun_path){$0.copyBytes(from:Array(path.utf8)+[0])}
         let fd=socket(AF_UNIX,SOCK_STREAM,0)
         guard withUnsafePointer(to:&addr,{p in p.withMemoryRebound(to:sockaddr.self,capacity:1){connect(fd,$0,socklen_t(MemoryLayout<sockaddr_un>.size))}})==0 else {exit(3)}
+        if let i=CommandLine.arguments.firstIndex(of:"--hz"),i+1<CommandLine.arguments.count,let hz=Int32(CommandLine.arguments[i+1]){
+            _=[Int32(-1),1,hz,0].withUnsafeBytes {Darwin.send(fd,$0.baseAddress!,16,0)}
+        }
         var next=0.0, count=0
         var saved = 0
         func capture() {

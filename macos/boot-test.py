@@ -11,7 +11,11 @@ p.add_argument('--app',type=Path,default=Path('/Applications/Darwinmony.app'))
 p.add_argument('--metal-probe',type=Path)
 p.add_argument('--diagnostic',action='store_true')
 p.add_argument('--wifi',action='store_true')
-p.add_argument('--performance',action='store_true')
+resolution=p.add_mutually_exclusive_group()
+resolution.add_argument('--performance',action='store_true')
+resolution.add_argument('--tablet',action='store_true')
+resolution.add_argument('--1080p',dest='hd',action='store_true')
+p.add_argument('--hz',type=int,default=100,choices=range(1,121),metavar='1-120')
 args=p.parse_args()
 desktop=args.profile=='desktop'
 name='MateBook-105' if desktop else 'Pura-107'
@@ -27,9 +31,13 @@ if not disk.exists():
     subprocess.run(['qemu-img','create','-f','qcow2','-b',str(base.resolve()),'-F','raw' if base.suffix=='.raw' else 'qcow2',disk,str(max(32<<30,size))],check=True)
 w,h=(1600,1000) if desktop else (720,1440)
 if args.performance: w,h=(896,560) if desktop else (384,768)
+if args.tablet: w,h=(1280,800) if desktop else (800,1280)
+if args.hd: w,h=(1920,1080) if desktop else (1080,1920)
 with tempfile.TemporaryDirectory(dir='/tmp') as temp, log.open('wb') as stream:
     monitor=temp+'/qmp'
     params='console=ttyAMA0 quiet panic=1 container=1 grow=1 profile='+args.profile
+    if args.tablet: params+=' tablet=1'
+    if args.hd: params+=' display1080=1'
     if args.performance: params+=' fastdisplay=1'
     if args.wifi: params+=' wifi=1'
     if args.diagnostic: params+=' diagnostic=1'
@@ -52,7 +60,7 @@ with tempfile.TemporaryDirectory(dir='/tmp') as temp, log.open('wb') as stream:
         while not Path(monitor).exists() and proc.poll() is None and time.monotonic()-start<15: time.sleep(.1)
         if args.metal_probe:
             while not Path(video).exists() and proc.poll() is None and time.monotonic()-start<15: time.sleep(.01)
-            probe=subprocess.Popen([args.metal_probe.resolve(),video,args.profile,out/'metal.png']+(['--performance'] if args.performance else []))
+            probe=subprocess.Popen([args.metal_probe.resolve(),video,args.profile,out/'metal.png']+(['--performance'] if args.performance else ['--1080p'] if args.hd else ['--tablet'] if args.tablet else [])+['--hz',str(args.hz)])
         conn=socket.socket(socket.AF_UNIX)
         conn.settimeout(20)
         conn.connect(monitor)

@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <signal.h>
 static int port=-1;
+static int panel_hz;
 static bool send_all(const void*src,size_t n){
     const char *p=src;
     while(n){
@@ -81,6 +82,11 @@ static void *controls(void *arg){
             pos+=n;
         }
         int index=command[0];
+        // Negative device IDs are control packets, never Linux input.
+        if(index==-1 && command[1]==1 && command[2]>=1 && command[2]<=120){
+            __atomic_store_n(&panel_hz,command[2],__ATOMIC_RELAXED);
+            continue;
+        }
         if(index<0||index>3||f[index]<0)continue;
         struct timespec t;
         clock_gettime(CLOCK_MONOTONIC,&t);

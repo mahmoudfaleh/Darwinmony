@@ -18,9 +18,29 @@ import MetalKit
         precondition(recv(fds[1],&data,64,MSG_DONTWAIT)==64)
         precondition(data==[1,1,116,1,1,0,0,0,1,1,116,0,1,0,0,0])
         print("F12 power key passed")
+        for (rate,expected) in [(59.94,60),(100,100),(120,120),(144,120),(240,120),(0,75)] {
+            let hz=MetalScreen.limit(rate,fallback:75)
+            precondition(hz==expected)
+        }
+        for (hz,expected) in [(60,60),(100,100),(165,120)] {
+            screen.setRefresh(hz)
+            var command=[Int32](repeating:0,count:4)
+            precondition(recv(fds[1],&command,16,MSG_DONTWAIT)==16)
+            precondition(command==[-1,1,Int32(expected),0])
+        }
+        let layer=[UInt32](repeating:0,count:16)
+        precondition(!MetalScreen.hasPicture([GuestLayer(fields:layer,data:Data(count:4096))]))
+        precondition(MetalScreen.hasPicture([GuestLayer(fields:layer,data:Data(repeating:255,count:4096))]))
+        print("Monitor rate changes, 120 Hz ceiling and loading screen detection passed")
     }
     @MainActor static func main(){
         checkPowerKey()
+        let pcm=GuestSound.buffer(Data([0,64,0,192]),rate:48000,layout:0x201)!
+        precondition(pcm.frameLength==1 && pcm.floatChannelData![0][0]==0.5 && pcm.floatChannelData![1][0] == -0.5)
+        precondition(GuestSound.buffer(Data([1]),rate:48000,layout:0x201)==nil)
+        let mono=GuestSound.buffer(Data([0,0,64]),rate:44100,layout:0x103)!
+        precondition(mono.floatChannelData![1][0]==0.5)
+        print("PCM stereo, mono and invalid packet checks passed")
         let pending=PendingFrame()
         precondition(pending.offer([]))
         precondition(!pending.offer([GuestLayer(fields:[],data:Data())]))
@@ -59,6 +79,14 @@ import MetalKit
         check([base,overlay],[0xff000000,green,blue,white])
         // Use the same socket receiver as the VM, with the two actual pitches.
         let surfaces=SurfacePool(gpu)
+        surfaces.sound.enabled=false
+        var pair:[Int32]=[-1,-1]
+        precondition(socketpair(AF_UNIX,SOCK_STREAM,0,&pair)==0)
+        let stream:[UInt32]=[0x444d4131,48000,0x201,4,0x4000c000,0x444d3031,720,1440,0]
+        stream.withUnsafeBytes{precondition(write(pair[0],$0.baseAddress!,$0.count)==$0.count)}
+        precondition(GuestLayer.receive(pair[1],width:720,height:1440,pool:surfaces)?.isEmpty==true && surfaces.sound.received==1)
+        close(pair[0]);close(pair[1])
+        print("PCM and frame multiplexing passed")
         for w in [720,1600] {
             var fds:[Int32]=[-1,-1]
             precondition(socketpair(AF_UNIX,SOCK_STREAM,0,&fds)==0)
@@ -80,7 +108,7 @@ import MetalKit
             }
         }
         // Exercise the motion pipeline and its queue using a known fade.
-        for (w,h) in [(384,768),(896,560)] {
+        for (w,h) in [(384,768),(896,560),(1080,1920),(1920,1080),(800,1280),(1280,800)] {
             func solid(_ value:Int32)->GuestLayer {
                 let t=surfaces.acquire(w,h,w*4)!
                 memset(t.buffer!.contents(),value,w*h*4)

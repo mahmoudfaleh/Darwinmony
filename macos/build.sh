@@ -25,7 +25,8 @@ done
 tar xOf busy.apk bin/busybox.static >ram/bin/busybox
 ln -sf busybox ram/bin/sh
 cp ram/bin/busybox ram/root/bin/
-unzip -p droidmony-0.2.0.apk lib/arm64-v8a/libmsh.so >ram/msh
+ZIG=${ZIG:-zig}
+. "$src/runtime.sh"
 . "$src/guest.sh"
 . "$src/vulkan.sh"
 cp "$src/init" ram/

@@ -28,6 +28,7 @@ check_profile() {
   result=$(qemu-system-aarch64 "${args[@]}" -append "console=ttyAMA0 quiet panic=1 profile=$profile$extra")
   echo "$result"
   grep -q "Darwinmony / $profile" <<<"$result"
+  grep -q "Audio ring readback passed" <<<"$result"
   grep -q 'Framebuffer readback passed' <<<"$result"
   grep -q 'Runtime check passed' <<<"$result"
   grep -q 'msh: ready' <<<"$result"
