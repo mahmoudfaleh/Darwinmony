@@ -2,7 +2,7 @@
 
 This branch is for identifying a compatible GPU path on a **physical MatePad 12 X**. It starts from [NarYuki’s Droidmony at d6d990b](https://github.com/NarYuki/Droidmony/blob/d6d990ba744983a564f307236603b6936e098500/README.md) and keeps its Android host and guest drivers. For the Apple silicon VM, use [MacOS](https://github.com/mahmoudfaleh/Darwinmony/tree/MacOS).
 
-The Maleoon 920A tablet passed V3 composition and 96 release-fence checks. V6 supports validated shader programs, two sampled textures and explicit image memory binding. See [Malemony V6](docs/malevk-v6.md) for driver discovery, test instructions and current limits.
+The Maleoon 920A tablet passed V3 composition and 96 release-fence checks. V7 separates Vulkan discovery from display allocation and reflects shader layouts. See [Malemony V7](docs/malevk-v7.md) for testing and limitations.
 
 ## Get started
 

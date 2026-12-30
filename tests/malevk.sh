@@ -9,12 +9,13 @@ cxx=${CXX:-g++}
 cp drivers/vulkan/malevk_icd.json "$out"
 "$cxx" -std=c++17 tests/malevk-discovery.cc -lvulkan -o "$out/discovery"
 VK_DRIVER_FILES="$out/malevk_icd.json" VK_ICD_FILENAMES="$out/malevk_icd.json" "$out/discovery"
-for mode in flat single dual; do
+for mode in flat single dual sparse; do
     src=tests/malevk-texture.cc
     flag=
     case "$mode" in
         flat) src=tests/malevk.cc ;;
         dual) flag=-DTEST_DUAL ;;
+        sparse) flag=-DTEST_SPARSE ;;
     esac
     "$cxx" -std=c++17 -pthread -Iprotocol $flag "$src" -lSPIRV-Tools -lvulkan -ldl -o "$out/$mode"
     "$out/$mode" "$out/libmalevk.so"

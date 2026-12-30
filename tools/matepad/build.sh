@@ -26,6 +26,6 @@ cd "$out"
 zip -q base.apk classes.dex lib/arm64-v8a/*.so
 "$BT/zipalign" -p 4 base.apk aligned.apk
 if [ -n "${PROBE_KEY:-}" ]; then cp "$PROBE_KEY" test.p12; else keytool -genkeypair -keystore test.p12 -storepass android -alias test -keyalg RSA -validity 365 -dname CN=LocalProbe; fi
-"$BT/apksigner" sign --ks test.p12 --ks-pass pass:android --out Malemony-v6.apk aligned.apk
-"$BT/apksigner" verify --verbose Malemony-v6.apk
-"$BT/aapt" dump badging Malemony-v6.apk
+"$BT/apksigner" sign --ks test.p12 --ks-pass pass:android --out Malemony-v7.apk aligned.apk
+"$BT/apksigner" verify --verbose Malemony-v7.apk
+"$BT/aapt" dump badging Malemony-v7.apk

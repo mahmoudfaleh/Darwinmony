@@ -4,7 +4,7 @@
 
 namespace malevk {
 struct Loader {
-    using Attach=VkResult(*)(VkInstance,int,int,u32,u32,Profile*);
+    using Output=VkResult(*)(VkDevice,int,int,u32,u32,Profile*);
 
     using UploadFn=VkResult(VKAPI_PTR*)(VkDevice,VkShaderModule,VkShaderModule,VkDeviceMemory,u32,u32,u32);
     void* lib{};
@@ -36,6 +36,20 @@ struct Loader {
         if(lib)dlclose(lib);
     }
     VkResult open(int target,u32 w,u32 h,int endpoint=-1,const char* path="libmalevk.so"){
+        if(auto r=discover(path))return r;
+        return presentTo(target,w,h,endpoint);
+    }
+    VkResult presentTo(int target,u32 w,u32 h,int endpoint=-1){
+        if(!device||p.cmd)return VK_ERROR_INITIALIZATION_FAILED;
+        auto output=(Output)get(device,"malevkOutput");
+        if(!output)return VK_ERROR_INCOMPATIBLE_DRIVER;
+        Profile handles{};
+        if(auto r=output(device,target,endpoint,w,h,&handles))return r;
+        p.cmd=handles.cmd; p.queue=handles.queue; p.pass=handles.pass;
+        p.fb=handles.fb;p.pipeline=handles.pipeline;p.layout=handles.layout;
+        return VK_SUCCESS;
+    }
+    VkResult discover(const char* path="libmalevk.so"){
         if(lib)return VK_ERROR_INITIALIZATION_FAILED;
         lib=dlopen(path,RTLD_LOCAL|RTLD_NOW);
         if(!lib)return VK_ERROR_INCOMPATIBLE_DRIVER;
@@ -48,12 +62,12 @@ struct Loader {
         if(!make)return VK_ERROR_INCOMPATIBLE_DRIVER;
         if(auto r=make(&ci,nullptr,&instance))return r;
         close=(PFN_vkDestroyInstance)resolve(instance,"vkDestroyInstance");
-        auto attach=(Attach)resolve(instance,"malevkAttach");
+
         auto enumerate=(PFN_vkEnumeratePhysicalDevices)resolve(instance,"vkEnumeratePhysicalDevices");
         auto createDevice=(PFN_vkCreateDevice)resolve(instance,"vkCreateDevice");
         get=(PFN_vkGetDeviceProcAddr)resolve(instance,"vkGetDeviceProcAddr");
-        if(!close||!attach||!enumerate||!createDevice||!get)return VK_ERROR_INCOMPATIBLE_DRIVER;
-        if(auto r=attach(instance,target,endpoint,w,h,&p))return r;
+        if(!close||!enumerate||!createDevice||!get)return VK_ERROR_INCOMPATIBLE_DRIVER;
+
         u32 count=1;
         VkPhysicalDevice physical{};
         if(enumerate(instance,&count,&physical)||count!=1)return VK_ERROR_INITIALIZATION_FAILED;
@@ -64,6 +78,7 @@ struct Loader {
         if(auto r=createDevice(physical,&dc,nullptr,&device))return r;
 #define LOAD(field,symbol) field=(decltype(field))get(device,#symbol); if(!field)return VK_ERROR_INCOMPATIBLE_DRIVER
         LOAD(destroyDevice,vkDestroyDevice);
+
         LOAD(createImage,vkCreateImage);
         LOAD(destroyImage,vkDestroyImage);
         LOAD(bindImage,vkBindImageMemory);

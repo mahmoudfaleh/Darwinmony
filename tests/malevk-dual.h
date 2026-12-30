@@ -4,6 +4,12 @@ namespace malevk {
 static const u32 dualFs[]={
 #include "../native/malevk/dual.frag.inc"
 };
+static const u32 sparseVs[]={
+#include "../native/malevk/sparse.vert.inc"
+};
+static const u32 sparseFs[]={
+#include "../native/malevk/sparse.frag.inc"
+};
 struct Pair {
     Loader& l;
     VkImage images[2]{};
@@ -15,7 +21,7 @@ struct Pair {
         for(auto image:images)l.destroyImage(l.device,image,nullptr);
         l.freeMemory(l.device,memory,nullptr);
     }
-    VkResult prepare(u32 edge=64){
+    VkResult prepare(u32 edge=64,bool sparse=false){
         VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ci.imageType=VK_IMAGE_TYPE_2D;ci.extent={edge,edge,1};ci.format=VK_FORMAT_R8G8B8A8_UNORM;
         ci.arrayLayers=ci.mipLevels=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;
@@ -43,16 +49,16 @@ struct Pair {
             l.unmap(l.device,memory);
         }
         VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        sm.pCode=textureVs;sm.codeSize=sizeof(textureVs);
+        sm.pCode=sparse?sparseVs:textureVs;sm.codeSize=sparse?sizeof(sparseVs):sizeof(textureVs);
         if(auto r=l.create(l.device,&sm,nullptr,&vertex))return r;
-        sm.pCode=dualFs;sm.codeSize=sizeof(dualFs);
+        sm.pCode=sparse?sparseFs:dualFs;sm.codeSize=sparse?sizeof(sparseFs):sizeof(dualFs);
         return l.create(l.device,&sm,nullptr,&fragment);
     }
     VkResult upload(){return l.uploadImages(l.device,vertex,fragment,2,images);}
 };
-inline VkResult dual(Loader& l,u32 edge=64){
+inline VkResult dual(Loader& l,u32 edge=64,bool sparse=false){
     Pair pair{l};
-    if(auto r=pair.prepare(edge))return r;
+    if(auto r=pair.prepare(edge,sparse))return r;
     return pair.upload();
 }
 }

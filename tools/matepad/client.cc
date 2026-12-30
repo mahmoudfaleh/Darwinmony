@@ -17,6 +17,9 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_darwinmony_probe_Guest_run(
         snprintf(message,sizeof message,"FAIL · %s (%d)",stage,status);
         return text(message);
     };
+    malevk::Loader loader;
+    if(auto r=loader.discover())return fail("target-free device discovery",r);
+    if(loader.get(loader.device,"malevkAttach"))return text("FAIL · old guest library");
     X.s=display;
     timeval timeout={10,0};
     for(int s:{display,timeline})setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof timeout);
@@ -26,10 +29,9 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_darwinmony_probe_Guest_run(
     h.fd=screen_alloc(h.width,h.height,h.format,h.usage,h.stride,h.size);
     if(h.fd<0)return text("FAIL · shared target allocation");
     {
-        malevk::Loader loader;
-        if(auto r=loader.open(h.fd,h.width,h.height,graphics))return fail("guest loader or host initialization",r);
-        if(auto r=malevk::dual(loader))return fail("shader and texture upload",r);
-        if(auto r=scene(loader.p,h.width,h.height))return fail("textured draw",r);
+        if(auto r=loader.presentTo(h.fd,h.width,h.height,graphics))return fail("host output initialization",r);
+        if(auto r=malevk::dual(loader,64,true))return fail("shader and texture upload",r);
+        if(auto r=scene(loader.p,h.width,h.height,true))return fail("textured draw",r);
     }
     DMsg msg{}; msg.type=D_MALEMONY;
     if(!d_send(timeline,msg,D_HEAD,nullptr,0)||!malemony::ready(timeline))
@@ -44,5 +46,5 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_darwinmony_probe_Guest_run(
     bool ok=signaled(fd,5000);
     close(fd);
     close(h.fd);
-    return text(ok?"PASS · ICD negotiation + attached device\nPASS · 2 bound RGBA images + shader modules\nPASS · 2 remote textured draws\nPASS · composer release fence":"FAIL · presentation timeout");
+    return text(ok?"PASS · device created before target allocation\nPASS · sets 1 and 3 · bindings 7 and 17\nPASS · varying 5 + split push constants\nPASS · composer release fence":"FAIL · presentation timeout");
 }

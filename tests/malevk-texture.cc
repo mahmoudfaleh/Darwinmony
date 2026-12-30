@@ -24,6 +24,27 @@ int main(int argc,char** argv){
     assert(host.upload(bad,bad.bytes())==VK_ERROR_FEATURE_NOT_PRESENT);
     bad.width=~0u;
     assert(host.upload(bad,bad.bytes())==VK_ERROR_FEATURE_NOT_PRESENT);
+    // Valid modules in isolation can still be incompatible as a pair.
+    bad.width=1;bad.magic=DualMagic;bad.fsBytes=sizeof(sparseFs);
+    memcpy(bad.data,textureVs,sizeof(textureVs));
+    memcpy(bad.data+bad.vsBytes/4,sparseFs,sizeof(sparseFs));
+    assert(host.upload(bad,bad.bytes())==VK_ERROR_FEATURE_NOT_PRESENT);
+    bad.vsBytes=sizeof(sparseVs);
+    memcpy(bad.data,sparseVs,sizeof(sparseVs));
+    memcpy(bad.data+bad.vsBytes/4,sparseFs,sizeof(sparseFs));
+    ShaderLayout spec;
+    assert(spec.reflect(bad,bad.bytes()));
+    assert(spec.count==2 && spec.sets==4 && spec.slots[0].set==1 && spec.slots[0].binding==7);
+    assert(spec.slots[1].set==3 && spec.slots[1].binding==17);
+    bad.magic=TextureMagic;
+    assert(host.upload(bad,bad.bytes())==VK_ERROR_FEATURE_NOT_PRESENT);
+    ShaderLayout limits;
+    assert(!limits.add(4,0,VK_SHADER_STAGE_FRAGMENT_BIT));
+    assert(!limits.add(1,1024,VK_SHADER_STAGE_FRAGMENT_BIT));
+    assert(limits.add(1,3,VK_SHADER_STAGE_FRAGMENT_BIT));
+    assert(!limits.add(1,3,VK_SHADER_STAGE_FRAGMENT_BIT));
+    assert(limits.add(1,3,VK_SHADER_STAGE_VERTEX_BIT));
+    assert(limits.count==1);
     std::thread t([&]{
         DMsg hello{};
         iovec io{&hello,sizeof hello};
@@ -83,7 +104,10 @@ int main(int argc,char** argv){
             assert(!scene(l.p,256,128));
             assert(!scene(l.p,256,128));
         }
-#ifdef TEST_DUAL
+#ifdef TEST_SPARSE
+        assert(!dual(l,64,true));
+        assert(!scene(l.p,256,128,true));
+#elif defined(TEST_DUAL)
         for(u32 edge:{128u,63u,64u}){
             assert(!dual(l,edge));
             assert(!scene(l.p,256,128));
@@ -100,7 +124,11 @@ int main(int argc,char** argv){
     assert(!vkInvalidateMappedMemoryRanges(host.dev,1,&range));
     auto pixel=[&](int x,int y){return (unsigned char*)ptr+layout.offset+layout.rowPitch*y+x*4;};
     assert(pixel(85,64)[1]==64 && pixel(100,64)[1]==255);
-#ifdef TEST_DUAL
+#ifdef TEST_SPARSE
+    assert(pixel(169,64)[0]==255 && pixel(180,64)[0]==64 && pixel(169,74)[0]==255);
+    assert(host.textures[0].setCount==4);
+    puts("Sparse descriptor sets 1/3, bindings 7/17, location 5, split push constants passed");
+#elif defined(TEST_DUAL)
     assert(pixel(169,64)[0]==255 && pixel(180,64)[0]==255 && pixel(169,74)[0]==64);
     puts("Dual texture samples and aligned image bindings passed");
 #else

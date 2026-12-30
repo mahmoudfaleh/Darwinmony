@@ -8,8 +8,8 @@
 #endif
 
 #define CHECK(call) do { VkResult result=(call); if(result!=VK_SUCCESS)return result; } while(0)
-#include "texture.h"
 #include "validate.h"
+#include "texture.h"
 namespace malevk {
 static const u32 vs[]={
 #include "flat.vert.inc"
@@ -158,13 +158,13 @@ struct Renderer {
         for(auto& t:textures)t.release();
     }
     VkResult upload(const Upload& u,u32 bytes){
-        if(!u.valid(bytes) || !stageValid(u.data,u.vsBytes/4,false,u.count()) ||
-           !stageValid(u.data+u.vsBytes/4,u.fsBytes/4,true,u.count()))return VK_ERROR_FEATURE_NOT_PRESENT;
+        ShaderLayout spec;
+        if(!spec.reflect(u,bytes))return VK_ERROR_FEATURE_NOT_PRESENT;
         // Submissions are synchronous. No outstanding command uses the old set.
         CHECK(vkResetCommandPool(dev,pool,0));
         releasePipeline();
         for(u32 i=0;i<u.count();i++)CHECK(textures[i].init(dev,memoryTypes,u,i));
-        CHECK(textures[0].descriptors(textures,u.count()));
+        CHECK(textures[0].descriptors(textures,spec));
         return makePipeline(&u);
     }
     VkResult makePipeline(const Upload* u=nullptr){
@@ -180,9 +180,9 @@ struct Renderer {
             stages[i]={VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,
                 i?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT,shaders[i],"main"};
         }
-        VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(PushData)};
+        VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(PushData)};
         VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-        if(u){lc.setLayoutCount=1;lc.pSetLayouts=&textures[0].layout;}
+        if(u){lc.setLayoutCount=textures[0].setCount;lc.pSetLayouts=textures[0].layouts;}
         lc.pushConstantRangeCount=1; lc.pPushConstantRanges=&range;
         CHECK(vkCreatePipelineLayout(dev,&lc,nullptr,&layout));
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
@@ -225,7 +225,7 @@ struct Renderer {
             }
             case Bind:
                 vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
-                if(textures[0].set)vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&textures[0].set,0,nullptr);
+                if(textures[0].setCount)vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,textures[0].setCount,textures[0].sets,0,nullptr);
                 break;
             case Viewport:{
                 VkViewport vp{float(d[0]),float(d[1]),float(d[2]),float(d[3]),0,1};
@@ -235,7 +235,7 @@ struct Renderer {
                 VkRect2D r{{int(d[0]),int(d[1])},{d[2],d[3]}};
                 vkCmdSetScissor(cmd,0,1,&r);break;
             }
-            case Push:vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,64,d);break;
+            case Push:vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,64,d);break;
             case Draw:vkCmdDraw(cmd,d[0],d[1],d[2],d[3]);break;
             case End:vkCmdEndRenderPass(cmd);break;
             }

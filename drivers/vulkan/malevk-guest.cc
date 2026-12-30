@@ -17,7 +17,7 @@ struct Slot {
 struct Guest {
     Context context;
     Session session;
-    Profile* owner=nullptr;
+
     struct Image {
         u64 token,memory;
         u32 offset,w,h;
@@ -116,32 +116,22 @@ VkResult VKAPI_CALL upload(VkDevice d,VkShaderModule vs,VkShaderModule fs,VkDevi
     return transmit(g,packet);
 }
 }
-EXPORT VkResult malevkOpenEndpoint(int fd,int endpoint,u32 w,u32 h,malevk::Profile* profile){
-    if(fd<0||!profile||!w||!h)return VK_ERROR_INITIALIZATION_FAILED;
-    Guest* g=new Guest;
-    if(!g)return VK_ERROR_OUT_OF_HOST_MEMORY;
+// Presentation transport is opened only after ordinary Vulkan device creation.
+static VkResult VKAPI_CALL output(VkDevice d,int fd,int endpoint,u32 w,u32 h,malevk::Profile* profile){
+    if(!d||fd<0||!profile||!w||!h||w>16384||h>16384)return VK_ERROR_INITIALIZATION_FAILED;
+    auto g=guest(d);
     VkResult r=g->session.open(fd,endpoint);
-    if(r){delete g;return r;}
-    set_loader_magic_value(g);
+    if(r)return r;
     g->context.socket=g->session.s;
     g->context.w=w;g->context.h=h;
     *profile=g->context.profile();
     return VK_SUCCESS;
 }
-EXPORT VkResult malevkOpen(int fd,u32 w,u32 h,malevk::Profile* profile){
-    return malevkOpenEndpoint(fd,-1,w,h,profile);
-}
-EXPORT void malevkClose(malevk::Profile* profile){
-    if(!profile||!profile->cmd)return;
-    static_assert(offsetof(Guest,context)==0);
-    delete reinterpret_cast<Guest*>(profile->cmd);
-    *profile={};
-}
 static void VKAPI_CALL destroyDevice(VkDevice d,const VkAllocationCallbacks*){
-    if(d&&guest(d)->owner)malevkClose(guest(d)->owner);
+    delete guest(d);
 }
 static void VKAPI_CALL getQueue(VkDevice d,u32 family,u32 index,VkQueue* out){
-    *out=(family||index)?VK_NULL_HANDLE:VkQueue(d);
+    *out=(family||index)?VK_NULL_HANDLE:VkQueue(&guest(d)->context.queue);
 }
 static VkResult VKAPI_CALL deviceIdle(VkDevice){return VK_SUCCESS;}
 static VkResult VKAPI_CALL queueIdle(VkQueue){return VK_SUCCESS;}
@@ -175,6 +165,7 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,c
     ENTRY(vkEndCommandBuffer,Context::end)
     ENTRY(vkQueueSubmit,Context::submit)
 #undef ENTRY
+    if(!strcmp(name,"malevkOutput"))return (PFN_vkVoidFunction)output;
     if(!strcmp(name,"malevkUploadImages"))return (PFN_vkVoidFunction)uploadImages;
     if(!strcmp(name,"malevkUploadTexture"))return (PFN_vkVoidFunction)upload;
     return nullptr;

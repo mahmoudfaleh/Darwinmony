@@ -1,6 +1,6 @@
 #pragma once
 #include "../drivers/vulkan/malevk-dispatch.h"
-inline VkResult scene(malevk::Profile vk,u32 w,u32 h){
+inline VkResult scene(malevk::Profile vk,u32 w,u32 h,bool split=false){
     VkCommandBuffer c=vk.cmd;
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     if(auto r=vk.begin(c,&begin))return r;
@@ -16,13 +16,19 @@ inline VkResult scene(malevk::Profile vk,u32 w,u32 h){
     VkRect2D rect{{0,0},{w,h}};
     vk.scissor(c,0,1,&rect);
     malevk::PushData p={{{-.92f,.74f,0,1},{-.31f,-.78f,0,1},{.3f,.74f,0,1}},{0,1,1,1}};
-    vk.push(c,vk.layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof p,&p);
+    if(split){
+        vk.push(c,vk.layout,VK_SHADER_STAGE_VERTEX_BIT,0,48,p.pos);
+        vk.push(c,vk.layout,VK_SHADER_STAGE_FRAGMENT_BIT,48,16,p.color);
+    }else vk.push(c,vk.layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof p,&p);
     vk.draw(c,3,1,0,0);
     for(auto& v:p.pos)v[0]+=.62f;
     p.color[0]=1; p.color[1]=.25f; p.color[2]=.5f;
     rect={{int(w/2),0},{w-w/2,h}};
     vk.scissor(c,0,1,&rect);
-    vk.push(c,vk.layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof p,&p);
+    if(split){
+        vk.push(c,vk.layout,VK_SHADER_STAGE_VERTEX_BIT,0,48,p.pos);
+        vk.push(c,vk.layout,VK_SHADER_STAGE_FRAGMENT_BIT,48,16,p.color);
+    }else vk.push(c,vk.layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof p,&p);
     vk.draw(c,3,1,0,0);
     vk.endPass(c);
     if(auto r=vk.end(c))return r;

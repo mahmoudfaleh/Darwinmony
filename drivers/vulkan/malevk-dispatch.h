@@ -24,7 +24,9 @@ struct Profile {
 };
 struct Context {
     void* loaderDispatch=nullptr;
+    struct Queue { void* dispatch; Context* owner; } queue{nullptr,this};
     Recorder recorder;
+    u32 constants[16]{};
     int socket=-1;
     u32 w=0,h=0;
     enum State { Idle, Recording, Inside, Closed, Executable } state=Idle;
@@ -33,6 +35,7 @@ struct Context {
         auto& x=from(c);
         if(!info || info->sType!=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO || info->pNext ||
            (info->flags&~VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT))return VK_ERROR_FEATURE_NOT_PRESENT;
+        memset(x.constants,0,sizeof x.constants);
         x.state=Recording; x.recorder.bad=false;
         return VK_SUCCESS;
     }
@@ -63,9 +66,13 @@ struct Context {
     }
     static void VKAPI_CALL push(VkCommandBuffer c,VkPipelineLayout layout,VkShaderStageFlags stages,u32 offset,u32 size,const void* data){
         auto& x=from(c);
-        if(x.state!=Inside||layout!=VkPipelineLayout(&x)||stages!=VK_SHADER_STAGE_VERTEX_BIT||
-           offset||size!=sizeof(PushData)||!data)x.recorder.bad=true;
-        else x.recorder.emit(Push,data,size);
+        constexpr u32 supported=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT;
+        if(x.state!=Inside||layout!=VkPipelineLayout(&x)||!stages||(stages&~supported)||
+           offset%4||!size||size%4||offset>=64||size>64-offset||!data){
+            x.recorder.bad=true;return;
+        }
+        memcpy(x.constants+offset/4,data,size);
+        x.recorder.emit(Push,x.constants,sizeof x.constants);
     }
     static void VKAPI_CALL draw(VkCommandBuffer c,u32 n,u32 instances,u32 first,u32 base){
         auto& x=from(c);
@@ -84,14 +91,14 @@ struct Context {
         return VK_SUCCESS;
     }
     static VkResult VKAPI_CALL submit(VkQueue q,u32 n,const VkSubmitInfo* p,VkFence fence){
-        auto& x=*reinterpret_cast<Context*>(q);
+        auto& x=*reinterpret_cast<Queue*>(q)->owner;
         if(x.state!=Executable||fence||n!=1||!p||p->sType!=VK_STRUCTURE_TYPE_SUBMIT_INFO||p->pNext||
            p->signalSemaphoreCount||p->waitSemaphoreCount||p->commandBufferCount!=1||
            !p->pCommandBuffers||p->pCommandBuffers[0]!=VkCommandBuffer(&x))return VK_ERROR_FEATURE_NOT_PRESENT;
         return x.recorder.submit(x.socket);
     }
     Profile profile(){
-        return {VkCommandBuffer(this),VkQueue(this),VkRenderPass(this),VkFramebuffer(this),
+        return {VkCommandBuffer(this),VkQueue(&queue),VkRenderPass(this),VkFramebuffer(this),
                 VkPipeline(this),VkPipelineLayout(this),begin,beginPass,bind,viewport,scissor,push,draw,endPass,end,submit};
     }
 };

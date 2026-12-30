@@ -8,15 +8,16 @@ struct Texture {
     VkBuffer staging{};
     VkDeviceMemory pixels{},host{};
     VkSampler sampler{};
-    VkDescriptorSetLayout layout{};
+    VkDescriptorSetLayout layouts[4]{};
+    u32 setCount{};
     VkDescriptorPool pool{};
-    VkDescriptorSet set{};
+    VkDescriptorSet sets[4]{};
     u32 w{},h{};
     bool pending=false;
     void release(){
         if(!dev)return;
         vkDestroyDescriptorPool(dev,pool,nullptr);
-        vkDestroyDescriptorSetLayout(dev,layout,nullptr);
+        for(auto l:layouts)vkDestroyDescriptorSetLayout(dev,l,nullptr);
         vkDestroySampler(dev,sampler,nullptr);
         vkDestroyImageView(dev,view,nullptr);
         vkDestroyImage(dev,image,nullptr);
@@ -69,20 +70,28 @@ struct Texture {
         pending=true;
         return VK_SUCCESS;
     }
-    VkResult descriptors(Texture* textures,u32 count){
-        VkDescriptorSetLayoutBinding bindings[2]{};
-        for(u32 i=0;i<count;i++)
-            bindings[i]={i,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
-        VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,count,bindings};
-        CHECK(vkCreateDescriptorSetLayout(dev,&lc,nullptr,&layout));
-        VkDescriptorPoolSize size{bindings[0].descriptorType,count};
-        VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,nullptr,0,1,1,&size};
+    VkResult descriptors(Texture* textures,const ShaderLayout& spec){
+        setCount=spec.sets;
+        constexpr auto kind=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        for(u32 set=0;set<setCount;set++){
+            VkDescriptorSetLayoutBinding bindings[2]{};
+            u32 n=0;
+            for(u32 i=0;i<spec.count;i++){
+                auto& s=spec.slots[i];
+                if(s.set==set)bindings[n++]={s.binding,kind,1,s.stages,nullptr};
+            }
+            VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,n,bindings};
+            CHECK(vkCreateDescriptorSetLayout(dev,&lc,nullptr,&layouts[set]));
+        }
+        VkDescriptorPoolSize size{kind,spec.count};
+        VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,nullptr,0,setCount,1,&size};
         CHECK(vkCreateDescriptorPool(dev,&pc,nullptr,&pool));
-        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,nullptr,pool,1,&layout};
-        CHECK(vkAllocateDescriptorSets(dev,&ai,&set));
-        for(u32 i=0;i<count;i++){
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,nullptr,pool,setCount,layouts};
+        CHECK(vkAllocateDescriptorSets(dev,&ai,sets));
+        for(u32 i=0;i<spec.count;i++){
+            auto& s=spec.slots[i];
             VkDescriptorImageInfo info{textures[i].sampler,textures[i].view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,i,0,1,bindings[i].descriptorType,&info};
+            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,sets[s.set],s.binding,0,1,kind,&info};
             vkUpdateDescriptorSets(dev,1,&write,0,nullptr);
         }
         return VK_SUCCESS;
@@ -99,7 +108,7 @@ struct Texture {
         vkCmdCopyBufferToImage(cmd,staging,image,b.newLayout,1,&copy);
         b.oldLayout=b.newLayout; b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         b.srcAccessMask=b.dstAccessMask; b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
-        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
+        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
         pending=false;
     }
 };

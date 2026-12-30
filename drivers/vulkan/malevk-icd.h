@@ -1,8 +1,7 @@
-// One display-backed virtual device per attached instance. A loader probing
-// without a target must never select Malemony in place of an installed ICD.
+// Opt-in virtual ICD. Instance and device lifetimes are independent of display buffers.
 #include <vulkan/vk_icd.h>
 namespace discovery {
-struct Physical { VK_LOADER_DATA dispatch; malevk::Profile profile; bool active; };
+struct Physical { VK_LOADER_DATA dispatch; };
 struct Instance { VK_LOADER_DATA dispatch; Physical target; };
 static VkResult VKAPI_CALL create(const VkInstanceCreateInfo* ci,const VkAllocationCallbacks* cb,VkInstance* out){
     if(!ci||!out||cb||ci->sType!=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO)return VK_ERROR_INITIALIZATION_FAILED;
@@ -16,19 +15,11 @@ static VkResult VKAPI_CALL create(const VkInstanceCreateInfo* ci,const VkAllocat
     return VK_SUCCESS;
 }
 static void VKAPI_CALL destroy(VkInstance instance,const VkAllocationCallbacks*){
-    auto i=(Instance*)instance;
-    if(i){malevkClose(&i->target.profile);free(i);}
-}
-static VkResult VKAPI_CALL attach(VkInstance instance,int fd,int endpoint,u32 w,u32 h,malevk::Profile* p){
-    auto i=(Instance*)instance;
-    if(!i||!p||i->target.profile.cmd)return VK_ERROR_INITIALIZATION_FAILED;
-    auto r=malevkOpenEndpoint(fd,endpoint,w,h,&i->target.profile);
-    if(!r)*p=i->target.profile;
-    return r;
+    free(instance);
 }
 static VkResult VKAPI_CALL devices(VkInstance instance,u32* n,VkPhysicalDevice* out){
     auto& target=((Instance*)instance)->target;
-    if(!target.profile.cmd){*n=0;return VK_SUCCESS;}
+
     if(out && !*n)return VK_INCOMPLETE;
     if(out)*out=VkPhysicalDevice(&target);
     *n=1;
@@ -46,13 +37,13 @@ static void VKAPI_CALL properties(VkPhysicalDevice handle,VkPhysicalDeviceProper
     *out={};out->apiVersion=VK_API_VERSION_1_0;
     out->deviceType=VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU;
     strcpy(out->deviceName,"Malemony display bridge");
-    auto ctx=(malevk::Context*)((Physical*)handle)->profile.cmd;
+    (void)handle;
     out->limits.maxImageDimension2D=malevk::MaxEdge;
-    out->limits.maxFramebufferWidth=ctx->w;out->limits.maxFramebufferHeight=ctx->h;
+    out->limits.maxFramebufferWidth=16384;out->limits.maxFramebufferHeight=16384;
     out->limits.maxMemoryAllocationCount=16;
     out->limits.maxPushConstantsSize=sizeof(malevk::PushData);
     out->limits.maxPerStageDescriptorSamplers=2;
-    out->limits.maxBoundDescriptorSets=1;
+    out->limits.maxBoundDescriptorSets=4;
 }
 static void VKAPI_CALL queues(VkPhysicalDevice,u32* n,VkQueueFamilyProperties* out){
     if(out && !*n)return;
@@ -80,16 +71,21 @@ static void VKAPI_CALL sparse(VkPhysicalDevice,VkFormat,VkImageType,VkSampleCoun
 static VkResult VKAPI_CALL createDevice(VkPhysicalDevice handle,const VkDeviceCreateInfo* ci,
         const VkAllocationCallbacks* cb,VkDevice* out){
     auto target=(Physical*)handle;
-    if(!target||!target->profile.cmd||target->active||!out||!ci||ci->sType!=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO||
-       cb||ci->pNext||ci->flags||ci->queueCreateInfoCount!=1||!ci->pQueueCreateInfos||
+    if(!target||!out||!ci||ci->sType!=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO||
+       cb||ci->flags||ci->queueCreateInfoCount!=1||!ci->pQueueCreateInfos||
        ci->pQueueCreateInfos->queueFamilyIndex||ci->pQueueCreateInfos->queueCount!=1)
         return VK_ERROR_INITIALIZATION_FAILED;
     if(ci->enabledExtensionCount)return VK_ERROR_EXTENSION_NOT_PRESENT;
     VkPhysicalDeviceFeatures none{};
     if(ci->pEnabledFeatures&&memcmp(ci->pEnabledFeatures,&none,sizeof none))return VK_ERROR_FEATURE_NOT_PRESENT;
-    *out=VkDevice(target->profile.cmd);
-    guest(*out)->owner=&target->profile;
-    target->active=true;
+    for(auto p=(const VkBaseInStructure*)ci->pNext;p;p=p->pNext)
+        if(p->sType!=VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO)return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(ci->pQueueCreateInfos->pNext||ci->pQueueCreateInfos->flags)return VK_ERROR_FEATURE_NOT_PRESENT;
+    Guest* g=new Guest;
+    if(!g)return VK_ERROR_OUT_OF_HOST_MEMORY;
+    set_loader_magic_value(g);
+    set_loader_magic_value(&g->context.queue);
+    *out=VkDevice(g);
     return VK_SUCCESS;
 }
 }
@@ -119,6 +115,6 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInst
     PROC(vkCreateDevice,discovery::createDevice)
     PROC(vkGetDeviceProcAddr,vkGetDeviceProcAddr)
 #undef PROC
-    if(!strcmp(name,"malevkAttach"))return (PFN_vkVoidFunction)discovery::attach;
+
     return vkGetDeviceProcAddr(VkDevice(i),name);
 }
