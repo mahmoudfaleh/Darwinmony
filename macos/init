@@ -183,6 +183,7 @@ if [ -x /root/system/bin/init ]; then
         busybox grep -q '"isCreateCompleted"[[:space:]]*:[[:space:]]*true' "$account" 2>/dev/null
     }
     new_user=0
+    guide_changed=0
     configured=0
     local_setup=0
     case " $cmd " in *" local_setup=1 "*) local_setup=1;; esac
@@ -261,9 +262,39 @@ if [ -x /root/system/bin/init ]; then
               SELECT changes();") || continue
             if [ "$changed" = 1 ]; then
                 echo "VM setup guide enabled=$after ($name)"
-                if [ "$local_setup" = 1 ]; then busybox touch "$marker"; else busybox rm -f "$marker"; fi
+                if [ "$local_setup" = 1 ]; then
+                    busybox touch "$marker"
+                    if [ "$name" = bmsdb.db ]; then guide_changed=1; fi
+                else
+                    busybox rm -f "$marker"
+                fi
             fi
         done
+    fi
+    # A saved first-run task can be restored even after the package has been
+    # disabled. Close just that task once, after SceneBoard reports ready.
+    if [ "$guide_changed" = 1 ]; then
+        (
+            ticks=180
+            while [ "$ticks" -gt 0 ]; do
+                if busybox grep -q 'All boot events are fired' /run/kmsg; then
+                    busybox sleep 3
+                    guide_name=com.huawei.hmos.hwstartupguide
+                    busybox ps | busybox awk -v name="$guide_name" '$NF==name {print $1}' |
+                    while read -r pid; do
+                        case "$pid" in ''|*[!0-9]*|0|1) continue;; esac
+                        args=/proc/$pid/cmdline
+                        [ -r "$args" ] || continue
+                        busybox tr '\000' '\n' <"$args" | busybox grep -Fxq "$guide_name" || continue
+                        busybox tr '\000' '\n' <"$args" | busybox grep -Fxq /system/bin/appspawn || continue
+                        busybox kill -TERM "$pid" && echo 'Closed restored local setup task'
+                    done
+                    break
+                fi
+                ticks=$((ticks-1))
+                busybox sleep 2
+            done
+        ) &
     fi
     busybox rm -f "$setup"
     if ! account_ready && [ -d /root/sys_prod/etc/param ]; then
