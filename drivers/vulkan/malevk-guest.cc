@@ -1,25 +1,147 @@
-// Experimental guest library. Keep out of ICD discovery until general Vulkan
-// object creation and guest native-buffer extensions are supported.
+// Explicit device bootstrap until native surface and instance discovery exist.
+// Only the guest loader opens this DSO. It never substitutes the Android ICD.
 #include "malevk-session.h"
 #include "malevk-dispatch.h"
-struct Guest {
-    malevk::Session session;
-    malevk::Context context;
+#include "malevk-texture.h"
+
+namespace {
+using namespace malevk;
+struct Slot {
+    u64 token=0;
+    u32 size=0;
+    void* data=nullptr;
+    bool mapped=false;
+    void reset(){free(data);*this={};}
 };
-EXPORT VkResult malevkOpen(int fd,u32 w,u32 h,malevk::Profile* profile){
-    if(fd<0||!profile||!w||!h)return VK_ERROR_INITIALIZATION_FAILED;
-    Guest* guest=new Guest;
-    if(!guest)return VK_ERROR_OUT_OF_HOST_MEMORY;
-    VkResult r=guest->session.open(fd);
-    if(r){delete guest;return r;}
-    guest->context.socket=guest->session.s;
-    guest->context.w=w;guest->context.h=h;
-    *profile=guest->context.profile();
+struct Guest {
+    Context context;
+    Session session;
+    Slot memory[16],modules[8];
+    u64 serial=0;
+    u32 used=0;
+    ~Guest(){
+        for(auto& m:memory)m.reset();
+        for(auto& m:modules)m.reset();
+    }
+    template<unsigned N> Slot* find(Slot (&slots)[N],u64 id){
+        for(auto& m:slots)if(id && id==m.token)return &m;
+        return nullptr;
+    }
+    template<unsigned N> Slot* create(Slot (&slots)[N],u32 size){
+        for(auto& m:slots)if(!m.token){
+            m.data=calloc(1,size);
+            if(!m.data)return nullptr;
+            m.size=size; m.token=++serial;
+            return &m;
+        }
+        return nullptr;
+    }
+};
+Guest* guest(VkDevice d){return reinterpret_cast<Guest*>(d);}
+VkResult VKAPI_CALL allocate(VkDevice d,const VkMemoryAllocateInfo* info,const VkAllocationCallbacks* cb,VkDeviceMemory* out){
+    if(!d||!info||!out||cb||info->pNext||info->sType!=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO||
+       info->memoryTypeIndex||!info->allocationSize)return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto g=guest(d);
+    if(info->allocationSize>4*1024*1024-g->used)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    auto m=g->create(g->memory,u32(info->allocationSize));
+    if(!m)return VK_ERROR_OUT_OF_HOST_MEMORY;
+    g->used+=m->size;
+    *out=VkDeviceMemory(m->token);
     return VK_SUCCESS;
+}
+void VKAPI_CALL drop(VkDevice d,VkDeviceMemory handle,const VkAllocationCallbacks*){
+    auto g=guest(d);
+    if(auto m=g->find(g->memory,u64(handle))){g->used-=m->size;m->reset();}
+}
+VkResult VKAPI_CALL map(VkDevice d,VkDeviceMemory handle,VkDeviceSize offset,VkDeviceSize size,VkMemoryMapFlags flags,void** out){
+    auto g=guest(d);
+    auto m=g->find(g->memory,u64(handle));
+    if(!m||!out||flags||m->mapped||offset>=m->size||!size||
+       (size!=VK_WHOLE_SIZE && size>m->size-offset))return VK_ERROR_MEMORY_MAP_FAILED;
+    *out=(char*)m->data+offset;
+    m->mapped=true;
+    return VK_SUCCESS;
+}
+void VKAPI_CALL unmap(VkDevice d,VkDeviceMemory handle){
+    auto g=guest(d);
+    if(auto m=g->find(g->memory,u64(handle)))m->mapped=false;
+}
+VkResult VKAPI_CALL shader(VkDevice d,const VkShaderModuleCreateInfo* info,const VkAllocationCallbacks* cb,VkShaderModule* out){
+    if(!d||!info||!out||cb||info->pNext||info->flags||info->sType!=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO||
+       !info->pCode||info->codeSize<20||info->codeSize%4||info->codeSize>MaxShaderWords*4||
+       info->pCode[0]!=0x07230203)return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto g=guest(d);
+    auto m=g->create(g->modules,u32(info->codeSize));
+    if(!m)return VK_ERROR_OUT_OF_HOST_MEMORY;
+    memcpy(m->data,info->pCode,m->size);
+    *out=VkShaderModule(m->token);
+    return VK_SUCCESS;
+}
+void VKAPI_CALL destroyShader(VkDevice d,VkShaderModule handle,const VkAllocationCallbacks*){
+    auto g=guest(d);
+    if(auto m=g->find(g->modules,u64(handle)))m->reset();
+}
+VkResult VKAPI_CALL upload(VkDevice d,VkShaderModule vs,VkShaderModule fs,VkDeviceMemory memory,u32 offset,u32 width,u32 height){
+    auto g=guest(d);
+    auto v=g->find(g->modules,u64(vs)),f=g->find(g->modules,u64(fs)),m=g->find(g->memory,u64(memory));
+    if(!v||!f||!m||!width||!height||width>MaxEdge||height>MaxEdge||offset>m->size||
+       width*height*4>m->size-offset)return VK_ERROR_FEATURE_NOT_PRESENT;
+    Upload packet;
+    packet.magic=TextureMagic;packet.width=width;packet.height=height;
+    packet.vsBytes=v->size;packet.fsBytes=f->size;
+    memcpy(packet.data,v->data,v->size);
+    memcpy(packet.data+v->size/4,f->data,f->size);
+    memcpy(packet.data+(v->size+f->size)/4,(char*)m->data+offset,width*height*4);
+    if(!packet.valid(packet.bytes()))return VK_ERROR_FEATURE_NOT_PRESENT;
+    ssize_t n;
+    do n=send(g->session.s,&packet,packet.bytes(),MSG_NOSIGNAL);while(n<0&&errno==EINTR);
+    if(n!=packet.bytes())return VK_ERROR_DEVICE_LOST;
+    int32_t result;
+    do n=recv(g->session.s,&result,sizeof result,MSG_TRUNC);while(n<0&&errno==EINTR);
+    return n==sizeof result?VkResult(result):VK_ERROR_DEVICE_LOST;
+}
+}
+EXPORT VkResult malevkOpenEndpoint(int fd,int endpoint,u32 w,u32 h,malevk::Profile* profile){
+    if(fd<0||!profile||!w||!h)return VK_ERROR_INITIALIZATION_FAILED;
+    Guest* g=new Guest;
+    if(!g)return VK_ERROR_OUT_OF_HOST_MEMORY;
+    VkResult r=g->session.open(fd,endpoint);
+    if(r){delete g;return r;}
+    g->context.socket=g->session.s;
+    g->context.w=w;g->context.h=h;
+    *profile=g->context.profile();
+    return VK_SUCCESS;
+}
+EXPORT VkResult malevkOpen(int fd,u32 w,u32 h,malevk::Profile* profile){
+    return malevkOpenEndpoint(fd,-1,w,h,profile);
 }
 EXPORT void malevkClose(malevk::Profile* profile){
     if(!profile||!profile->cmd)return;
-    auto ctx=reinterpret_cast<char*>(profile->cmd);
-    delete reinterpret_cast<Guest*>(ctx-offsetof(Guest,context));
+    static_assert(offsetof(Guest,context)==0);
+    delete reinterpret_cast<Guest*>(profile->cmd);
     *profile={};
+}
+EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,const char* name){
+    if(!d||!name)return nullptr;
+#define ENTRY(n,fn) if(!strcmp(name,#n)){PFN_##n typed=fn;return (PFN_vkVoidFunction)typed;}
+    ENTRY(vkGetDeviceProcAddr,vkGetDeviceProcAddr)
+    ENTRY(vkAllocateMemory,allocate)
+    ENTRY(vkFreeMemory,drop)
+    ENTRY(vkMapMemory,map)
+    ENTRY(vkUnmapMemory,unmap)
+    ENTRY(vkCreateShaderModule,shader)
+    ENTRY(vkDestroyShaderModule,destroyShader)
+    ENTRY(vkBeginCommandBuffer,Context::begin)
+    ENTRY(vkCmdBeginRenderPass,Context::beginPass)
+    ENTRY(vkCmdBindPipeline,Context::bind)
+    ENTRY(vkCmdSetViewport,Context::viewport)
+    ENTRY(vkCmdSetScissor,Context::scissor)
+    ENTRY(vkCmdPushConstants,Context::push)
+    ENTRY(vkCmdDraw,Context::draw)
+    ENTRY(vkCmdEndRenderPass,Context::endPass)
+    ENTRY(vkEndCommandBuffer,Context::end)
+    ENTRY(vkQueueSubmit,Context::submit)
+#undef ENTRY
+    if(!strcmp(name,"malevkUploadTexture"))return (PFN_vkVoidFunction)upload;
+    return nullptr;
 }

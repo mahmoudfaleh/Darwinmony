@@ -1,0 +1,99 @@
+#pragma once
+#include "malevk-texture.h"
+namespace malevk {
+struct Texture {
+    VkDevice dev{};
+    VkImage image{};
+    VkImageView view{};
+    VkBuffer staging{};
+    VkDeviceMemory pixels{},host{};
+    VkSampler sampler{};
+    VkDescriptorSetLayout layout{};
+    VkDescriptorPool pool{};
+    VkDescriptorSet set{};
+    u32 w{},h{};
+    bool pending=false;
+    void release(){
+        if(!dev)return;
+        vkDestroyDescriptorPool(dev,pool,nullptr);
+        vkDestroyDescriptorSetLayout(dev,layout,nullptr);
+        vkDestroySampler(dev,sampler,nullptr);
+        vkDestroyImageView(dev,view,nullptr);
+        vkDestroyImage(dev,image,nullptr);
+        vkDestroyBuffer(dev,staging,nullptr);
+        vkFreeMemory(dev,pixels,nullptr);
+        vkFreeMemory(dev,host,nullptr);
+        *this={};
+    }
+    VkResult allocate(const VkPhysicalDeviceMemoryProperties& mp,VkMemoryRequirements req,
+                      VkMemoryPropertyFlags flags,VkDeviceMemory* out){
+        for(u32 i=0;i<mp.memoryTypeCount;i++){
+            if(!(req.memoryTypeBits&(1u<<i)) || (mp.memoryTypes[i].propertyFlags&flags)!=flags ||
+                (mp.memoryTypes[i].propertyFlags&(VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT|VK_MEMORY_PROPERTY_PROTECTED_BIT)))continue;
+            VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,req.size,i};
+            return vkAllocateMemory(dev,&ai,nullptr,out);
+        }
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+    VkResult init(VkDevice d,const VkPhysicalDeviceMemoryProperties& mp,const Upload& u){
+        dev=d; w=u.width; h=u.height;
+        VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bc.size=w*h*4; bc.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        CHECK(vkCreateBuffer(dev,&bc,nullptr,&staging));
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(dev,staging,&req);
+        CHECK(allocate(mp,req,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,&host));
+        CHECK(vkBindBufferMemory(dev,staging,host,0));
+        void* dst;
+        CHECK(vkMapMemory(dev,host,0,VK_WHOLE_SIZE,0,&dst));
+        memcpy(dst,u.data+(u.vsBytes+u.fsBytes)/4,bc.size);
+        VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,nullptr,host,0,VK_WHOLE_SIZE};
+        VkResult flush=vkFlushMappedMemoryRanges(dev,1,&range);
+        vkUnmapMemory(dev,host);
+        if(flush)return flush;
+        VkImageCreateInfo im{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        im.imageType=VK_IMAGE_TYPE_2D; im.extent={w,h,1}; im.format=VK_FORMAT_R8G8B8A8_UNORM;
+        im.samples=VK_SAMPLE_COUNT_1_BIT; im.arrayLayers=im.mipLevels=1;
+        im.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+        CHECK(vkCreateImage(dev,&im,nullptr,&image));
+        vkGetImageMemoryRequirements(dev,image,&req);
+        CHECK(allocate(mp,req,0,&pixels));
+        CHECK(vkBindImageMemory(dev,image,pixels,0));
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image=image; vi.viewType=VK_IMAGE_VIEW_TYPE_2D; vi.format=im.format;
+        vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        CHECK(vkCreateImageView(dev,&vi,nullptr,&view));
+        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        si.addressModeU=si.addressModeV=si.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        CHECK(vkCreateSampler(dev,&si,nullptr,&sampler));
+        VkDescriptorSetLayoutBinding binding{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
+        VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,1,&binding};
+        CHECK(vkCreateDescriptorSetLayout(dev,&lc,nullptr,&layout));
+        VkDescriptorPoolSize size{binding.descriptorType,1};
+        VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,nullptr,0,1,1,&size};
+        CHECK(vkCreateDescriptorPool(dev,&pc,nullptr,&pool));
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,nullptr,pool,1,&layout};
+        CHECK(vkAllocateDescriptorSets(dev,&ai,&set));
+        VkDescriptorImageInfo info{sampler,view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,0,0,1,binding.descriptorType,&info};
+        vkUpdateDescriptorSets(dev,1,&write,0,nullptr);
+        pending=true;
+        return VK_SUCCESS;
+    }
+    void transfer(VkCommandBuffer cmd){
+        if(!pending)return;
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+        b.image=image; b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+        VkBufferImageCopy copy{};
+        copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}; copy.imageExtent={w,h,1};
+        vkCmdCopyBufferToImage(cmd,staging,image,b.newLayout,1,&copy);
+        b.oldLayout=b.newLayout; b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        b.srcAccessMask=b.dstAccessMask; b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
+        pending=false;
+    }
+};
+}

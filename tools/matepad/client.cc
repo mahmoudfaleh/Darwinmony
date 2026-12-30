@@ -1,7 +1,7 @@
 #include <initializer_list>
 #include "../../drivers/display/composer.cc"
-#include "../../drivers/vulkan/malevk-session.h"
-#include "../../tests/malevk-scene.h"
+
+#include "../../tests/malevk-texture-scene.h"
 #include <jni.h>
 
 extern "C" int HiLogPrint(int,int,unsigned,const char*,const char*,...){ return 0; }
@@ -26,10 +26,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_darwinmony_probe_Guest_run(
     h.fd=screen_alloc(h.width,h.height,h.format,h.usage,h.stride,h.size);
     if(h.fd<0)return text("FAIL · shared target allocation");
     {
-        malevk::Session session;
-        if(auto r=session.open(h.fd,graphics))return fail("host Vulkan initialization",r);
-        malevk::Context ctx; ctx.socket=session.s; ctx.w=h.width; ctx.h=h.height;
-        if(auto r=scene(ctx.profile(),ctx.w,ctx.h))return fail("remote draw",r);
+        malevk::Loader loader;
+        if(auto r=loader.open(h.fd,h.width,h.height,graphics))return fail("guest loader or host initialization",r);
+        if(auto r=malevk::checker(loader))return fail("shader and texture upload",r);
+        if(auto r=scene(loader.p,h.width,h.height))return fail("textured draw",r);
     }
     DMsg msg{}; msg.type=D_MALEMONY;
     if(!d_send(timeline,msg,D_HEAD,nullptr,0)||!malemony::ready(timeline))
@@ -44,5 +44,5 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_darwinmony_probe_Guest_run(
     bool ok=signaled(fd,5000);
     close(fd);
     close(h.fd);
-    return text(ok?"PASS · 10 commands, 2 remote draws\nPASS · composer release fence":"FAIL · presentation timeout");
+    return text(ok?"PASS · guest loader + shader modules\nPASS · mapped RGBA texture upload\nPASS · 2 remote textured draws\nPASS · composer release fence":"FAIL · presentation timeout");
 }

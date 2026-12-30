@@ -1,4 +1,5 @@
 # Malemony V4 — graphics command forwarding
+> The current build is [Malemony V5](malevk-v5.md). These notes cover the V4 baseline.
 
 V3 passed shared RGBA8 import and readback, visible composition and 96
 ordered release fences on the MatePad 12 X (2025), Maleoon 920A. Its draw

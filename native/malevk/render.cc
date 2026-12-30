@@ -7,6 +7,8 @@
 #include <vulkan/vulkan_android.h>
 #endif
 
+#define CHECK(call) do { VkResult result=(call); if(result!=VK_SUCCESS)return result; } while(0)
+#include "texture.h"
 namespace malevk {
 static const u32 vs[]={
 #include "flat.vert.inc"
@@ -14,8 +16,9 @@ static const u32 vs[]={
 static const u32 fs[]={
 #include "flat.frag.inc"
 };
-#define CHECK(call) do { VkResult result=(call); if(result!=VK_SUCCESS)return result; } while(0)
 struct Renderer {
+    Texture texture{};
+    VkPhysicalDeviceMemoryProperties memoryTypes{};
     VkInstance instance{};
     VkDevice dev{};
     VkQueue queue{};
@@ -36,9 +39,8 @@ struct Renderer {
             vkDeviceWaitIdle(dev);
             vkDestroyFence(dev,fence,nullptr);
             vkDestroyCommandPool(dev,pool,nullptr);
-            vkDestroyPipeline(dev,pipeline,nullptr);
-            vkDestroyPipelineLayout(dev,layout,nullptr);
-            for(auto shader:shaders)vkDestroyShaderModule(dev,shader,nullptr);
+            releasePipeline();
+
             vkDestroyFramebuffer(dev,fb,nullptr);
             vkDestroyRenderPass(dev,pass,nullptr);
             vkDestroyImageView(dev,view,nullptr);
@@ -82,6 +84,7 @@ struct Renderer {
 #endif
         CHECK(vkCreateDevice(gpu,&dc,nullptr,&dev));
         vkGetDeviceQueue(dev,family,0,&queue);
+        vkGetPhysicalDeviceMemoryProperties(gpu,&memoryTypes);
         VkImageCreateInfo im{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         im.imageType=VK_IMAGE_TYPE_2D; im.format=VK_FORMAT_R8G8B8A8_UNORM;
         im.extent={w,h,1}; im.arrayLayers=im.mipLevels=1;
@@ -147,17 +150,36 @@ struct Renderer {
         VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         return vkCreateFence(dev,&fc,nullptr,&fence);
     }
-    VkResult makePipeline(){
+    void releasePipeline(){
+        vkDestroyPipeline(dev,pipeline,nullptr); pipeline={};
+        vkDestroyPipelineLayout(dev,layout,nullptr); layout={};
+        for(auto& shader:shaders){vkDestroyShaderModule(dev,shader,nullptr);shader={};}
+        texture.release();
+    }
+    VkResult upload(const Upload& u,u32 bytes){
+        if(!u.valid(bytes))return VK_ERROR_FEATURE_NOT_PRESENT;
+        // Submissions are synchronous. No outstanding command uses the old set.
+        CHECK(vkResetCommandPool(dev,pool,0));
+        releasePipeline();
+        CHECK(texture.init(dev,memoryTypes,u));
+        return makePipeline(&u);
+    }
+    VkResult makePipeline(const Upload* u=nullptr){
         VkPipelineShaderStageCreateInfo stages[2]{};
         for(int i=0;i<2;i++){
             VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
             sm.pCode=i?fs:vs; sm.codeSize=i?sizeof(fs):sizeof(vs);
+            if(u){
+                sm.pCode=u->data+(i?u->vsBytes/4:0);
+                sm.codeSize=i?u->fsBytes:u->vsBytes;
+            }
             CHECK(vkCreateShaderModule(dev,&sm,nullptr,&shaders[i]));
             stages[i]={VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,
                 i?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT,shaders[i],"main"};
         }
         VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(PushData)};
         VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        if(u){lc.setLayoutCount=1;lc.pSetLayouts=&texture.layout;}
         lc.pushConstantRangeCount=1; lc.pPushConstantRanges=&range;
         CHECK(vkCreatePipelineLayout(dev,&lc,nullptr,&layout));
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
@@ -186,6 +208,7 @@ struct Renderer {
         CHECK(vkResetCommandPool(dev,pool,0));
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         CHECK(vkBeginCommandBuffer(cmd,&begin));
+        texture.transfer(cmd);
         for(u32 i=0;i<b.count;i++){
             auto& op=b.ops[i]; auto d=op.data;
             switch(op.code){
@@ -197,7 +220,10 @@ struct Renderer {
                 r.clearValueCount=1; r.pClearValues=&clear;
                 vkCmdBeginRenderPass(cmd,&r,VK_SUBPASS_CONTENTS_INLINE); break;
             }
-            case Bind:vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);break;
+            case Bind:
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+                if(texture.set)vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&texture.set,0,nullptr);
+                break;
             case Viewport:{
                 VkViewport vp{float(d[0]),float(d[1]),float(d[2]),float(d[3]),0,1};
                 vkCmdSetViewport(cmd,0,1,&vp);break;
@@ -233,12 +259,18 @@ struct Renderer {
 };
 #undef CHECK
 static void serve(int s,Renderer& r){
-    Batch b;
+    Upload packet;
     for(;;){
-        ssize_t n=recv(s,&b,sizeof b,MSG_TRUNC);
+        ssize_t n=recv(s,&packet,sizeof packet,MSG_TRUNC);
         if(n<0 && errno==EINTR)continue;
         if(n<=0)return;
-        int32_t status=r.replay(b,u32(n));
+        int32_t status=VK_ERROR_FEATURE_NOT_PRESENT;
+        if(n>=4 && packet.magic==TextureMagic)status=r.upload(packet,u32(n));
+        else if(n>=16 && n<=ssize_t(sizeof(Batch))){
+            Batch b;
+            memcpy(&b,&packet,n);
+            status=r.replay(b,u32(n));
+        }
         if(send(s,&status,sizeof status,MSG_NOSIGNAL)!=sizeof status || status!=VK_SUCCESS)return;
     }
 }
