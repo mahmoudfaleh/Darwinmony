@@ -218,6 +218,8 @@ final class LayerRenderer {
     private let pool=TexturePool()
     let device:MTLDevice
     let pipeline:MTLRenderPipelineState
+    private var estimator:MTLComputePipelineState?
+    private var vectors:MTLTexture?
     let queue:MTLCommandQueue
     static let source="""
     #include <metal_stdlib>
@@ -237,9 +239,50 @@ final class LayerRenderer {
         out.uv=float2(l.crop.xy)+p*float2(l.crop.zw);
         return out;
     }
-    fragment float4 fragmentMain(V v [[stage_in]],constant Layer& l [[buffer(0)]],texture2d<float> pixels [[texture(0)]]) {
+    // Estimate midpoint motion at 8-pixel intervals. Prefer zero for flat
+    // areas and reject poor matches so new UI elements are never dragged.
+    float cost(texture2d<float> a,texture2d<float> b,float2 p,float2 shift) {
+        constexpr sampler s(coord::pixel,address::clamp_to_edge,filter::nearest);
+        float error=0;
+        for(int j=-1;j<=1;++j) for(int i=-1;i<=1;++i) {
+            float2 uv=p+float2(i,j)*3;
+            float3 delta=a.sample(s,uv-shift).rgb-b.sample(s,uv+shift).rgb;
+            error+=dot(delta,delta);
+        }
+        return error+dot(shift,shift)*0.0003;
+    }
+    kernel void estimate(texture2d<float> a [[texture(0)]],texture2d<float> b [[texture(1)]],
+                         texture2d<float,access::write> field [[texture(2)]],uint2 id [[thread_position_in_grid]]) {
+        float2 p=float2(id)*8+4.5;
+        float2 best=0;
+        float zero=cost(a,b,p,best),lowest=zero;
+        if(zero>0.0002) {
+            for(int step=4;step>=1;step/=2) {
+                float2 center=best;
+                for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++) {
+                    if(i==0&&j==0)continue;
+                    float2 pos=center+float2(i,j)*step;
+                    float score=cost(a,b,p,pos);
+                    if(score<lowest){lowest=score;best=pos;}
+                }
+            }
+        }
+        float2 velocity=lowest<zero*0.65 && lowest<0.5 ? best*2 : float2(0);
+        field.write(float4(velocity,0,0),id);
+    }
+    fragment float4 fragmentMain(V v [[stage_in]],constant Layer& l [[buffer(0)]],
+            texture2d<float> pixels [[texture(0)]],texture2d<float> before [[texture(1)]],
+            texture2d<float> field [[texture(2)]],constant float& t [[buffer(1)]]) {
         constexpr sampler samplePixel(coord::pixel, address::clamp_to_edge,filter::linear);
         float4 c=(l.flags&1) ? float4(as_type<uchar4>(l.colour))/255.0 : pixels.sample(samplePixel,v.uv);
+        if(t<1) {
+            float2 motion=field.sample(samplePixel,v.uv/8).xy;
+            float4 prev=before.sample(samplePixel,v.uv-motion*t);
+            float4 next=pixels.sample(samplePixel,v.uv+motion*(1-t));
+            float3 diff=abs(prev.rgb-next.rgb);
+            // Snap on discontinuities instead of ghosting text across a cut.
+            c=mix(prev,next,max(diff.r,max(diff.g,diff.b))>0.32 ? step(0.5,t) : t);
+        }
         if(l.flags&2)c.a=1;
         return c*clamp(l.opacity,0.0f,1.0f);
     }
@@ -261,16 +304,40 @@ final class LayerRenderer {
             a.destinationRGBBlendFactor = .oneMinusSourceAlpha
             a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
             pipeline=try device.makeRenderPipelineState(descriptor:d)
+            if let fn=lib.makeFunction(name:"estimate") {
+                estimator=try? device.makeComputePipelineState(function:fn)
+            }
         } catch { print(error);return nil }
     }
-    func render(_ layers:[GuestLayer], size:SIMD2<Float>, target:MTLTexture, drawable:CAMetalDrawable?=nil, viewport:MTLViewport?=nil) -> MTLCommandBuffer? {
+    func render(_ layers:[GuestLayer], size:SIMD2<Float>, target:MTLTexture, drawable:CAMetalDrawable?=nil, viewport:MTLViewport?=nil, previous:GuestLayer?=nil, phase:Float=1) -> MTLCommandBuffer? {
         let d=MTLRenderPassDescriptor()
         let out=d.colorAttachments[0]!
         out.texture=target
         out.clearColor=MTLClearColorMake(0,0,0,1)
         out.loadAction = .clear
         out.storeAction = .store
-        guard let cmd=queue.makeCommandBuffer(),let enc=cmd.makeRenderCommandEncoder(descriptor:d) else { return nil }
+        guard let cmd=queue.makeCommandBuffer() else {return nil}
+        var progress:Float=1
+        if phase<1,let previous,let old=previous.shared,layers.count==1,
+           layers[0].fields==previous.fields,let current=layers[0].shared,let estimator {
+            let w=(current.width+7)/8,h=(current.height+7)/8
+            if vectors?.width != w || vectors?.height != h {
+                let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rg16Float,width:w,height:h,mipmapped:false)
+                desc.usage=[.shaderWrite,.shaderRead]
+                desc.storageMode = .private
+                vectors=device.makeTexture(descriptor:desc)
+            }
+            if let vectors,let pass=cmd.makeComputeCommandEncoder(){
+                pass.setComputePipelineState(estimator)
+                pass.setTexture(old,index:0)
+                pass.setTexture(current,index:1)
+                pass.setTexture(vectors,index:2)
+                pass.dispatchThreads(MTLSize(width:w,height:h,depth:1),threadsPerThreadgroup:MTLSize(width:8,height:8,depth:1))
+                pass.endEncoding()
+                progress=max(0,phase)
+            }
+        }
+        guard let enc=cmd.makeRenderCommandEncoder(descriptor:d) else {return nil}
         enc.setRenderPipelineState(pipeline)
         if let viewport { enc.setViewport(viewport) }
         var resolution=size
@@ -292,6 +359,15 @@ final class LayerRenderer {
                 }
             }
             enc.setFragmentTexture(tex,index:0)
+            if progress<1,let previous {
+                sharedData.append(previous.data)
+                enc.setFragmentTexture(previous.shared,index:1)
+                enc.setFragmentTexture(vectors,index:2)
+            } else {
+                enc.setFragmentTexture(tex,index:1)
+                enc.setFragmentTexture(tex,index:2)
+            }
+            enc.setFragmentBytes(&progress,length:4,index:1)
             layer.fields.withUnsafeBytes {
                 enc.setVertexBytes($0.baseAddress!,length:64,index:0)
                 enc.setFragmentBytes($0.baseAddress!,length:64,index:0)
@@ -305,6 +381,35 @@ final class LayerRenderer {
         }
         cmd.commit()
         return cmd
+    }
+}
+
+// Delay by three ticks to sample both sides of a motion interval. Never
+// invent movement across a stall, repeated picture, resize or layer change.
+struct MotionQueue {
+    struct Sample {
+        let frame:[GuestLayer]
+        let previous:GuestLayer?
+        let phase:Float
+    }
+    private var queue=[(Double,[GuestLayer])]()
+    var drained:Bool {queue.count<2}
+    mutating func push(_ frame:[GuestLayer],at time:Double) {
+        if let last=queue.last, time-last.0>0.065 {queue.removeAll()}
+        if queue.count>=8 {queue.removeFirst()}
+        queue.append((time,frame))
+    }
+    mutating func sample(at time:Double)->Sample? {
+        let t=time-0.025
+        while queue.count>1 && queue[1].0<=t {queue.removeFirst()}
+        guard let a=queue.first else {return nil}
+        if queue.count>1,t>a.0,a.1.count==1,queue[1].1.count==1,
+           a.1[0].shared != nil, queue[1].1[0].shared != nil,
+           a.1[0].fields==queue[1].1[0].fields {
+            let b=queue[1]
+            return Sample(frame:b.1,previous:a.1[0],phase:Float((t-a.0)/(b.0-a.0)))
+        }
+        return Sample(frame:a.1,previous:nil,phase:1)
     }
 }
 
@@ -330,11 +435,16 @@ final class LayerRenderer {
         ["-device","virtio-serial-device","-chardev","socket,id=video,path="+path+",server=on,wait=off",
          "-device","virtserialport,chardev=video,name=darwinmony.frames"]
     }
-    init?(desktop:Bool) {
+    let fast:Bool
+    let smooth:Bool
+    private var motion=MotionQueue()
+    init?(desktop:Bool,performance:Bool=false,smooth:Bool=false) {
+        self.smooth=smooth
+        fast=performance
         guard let d=MTLCreateSystemDefaultDevice(), let r=LayerRenderer(d) else {return nil}
         renderer=r
-        width=desktop ? 1600:720
-        height=desktop ? 1000:1440
+        width=performance ? (desktop ? 896:384):(desktop ? 1600:720)
+        height=performance ? (desktop ? 560:768):(desktop ? 1000:1440)
         directory=URL(fileURLWithPath:"/tmp/dm-"+UUID().uuidString)
         do {try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])}
         catch { return nil }
@@ -351,7 +461,7 @@ final class LayerRenderer {
     func launch(_ name:String,full:Bool) {
         guestName=name
         let rect=NSScreen.main?.visibleFrame.size ?? NSSize(width:1000,height:700)
-        let scale=min(1,(rect.height-105)/CGFloat(height),(rect.width-80)/CGFloat(width))
+        let scale=min(fast ? (pc ? 1600.0/896:720.0/384):1,(rect.height-105)/CGFloat(height),(rect.width-80)/CGFloat(width))
         let size=NSSize(width:CGFloat(width)*scale,height:CGFloat(height)*scale)
         let w=NSWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         panel=w
@@ -406,22 +516,35 @@ final class LayerRenderer {
     }
     func updateScreen(_ frame:[GuestLayer]){
         guard !stopping else{return}
+        if frame.count==frameData.count && zip(frame,frameData).allSatisfy({$0.fields==$1.fields && $0.data==$1.data}) {return}
+        if smooth {
+            motion.push(frame,at:ProcessInfo.processInfo.systemUptime)
+            enableSetNeedsDisplay=false
+            isPaused=false
+        } else {
+            needsDisplay=true
+        }
         frameData=frame
-        needsDisplay=true
+        count+=1
     }
     override func draw(_ dirtyRect:NSRect){
         guard let drawable=currentDrawable else{return}
         let cw=CGFloat(drawable.texture.width),ch=CGFloat(drawable.texture.height)
         let ratio=min(cw/CGFloat(width),ch/CGFloat(height))
         let dw=CGFloat(width)*ratio,dh=CGFloat(height)*ratio
-        guard renderer.render(frameData,size:SIMD2(Float(width),Float(height)),target:drawable.texture,drawable:drawable,
-            viewport:MTLViewport(originX:(cw-dw)*0.5,originY:(ch-dh)*0.5,width:dw,height:dh,znear:0,zfar:1)) != nil else{return}
+        let sample=smooth ? motion.sample(at:ProcessInfo.processInfo.systemUptime):nil
+        guard renderer.render(sample?.frame ?? frameData,size:SIMD2(Float(width),Float(height)),target:drawable.texture,drawable:drawable,
+            viewport:MTLViewport(originX:(cw-dw)*0.5,originY:(ch-dh)*0.5,width:dw,height:dh,znear:0,zfar:1),
+            previous:sample?.previous,phase:sample?.phase ?? 1) != nil else{return}
+        if smooth && motion.drained {
+            isPaused=true
+            enableSetNeedsDisplay=true
+        }
         if frameData.isEmpty {return}
         let now=ProcessInfo.processInfo.systemUptime
         if first==0 {first=now;panel?.title=guestName+" · Metal"}
-        count+=1
         if now-first>=2 {
-            panel?.title=guestName+" · Metal · "+String(Int(Double(count)/(now-first)))+" FPS"+(captured ? " · ⌃⌥G to release":"")
+            panel?.title=guestName+" · Metal · "+String(Int(Double(count)/(now-first)))+" guest FPS"+(captured ? " · ⌃⌥G to release":"")
             count=0;first=now
         }
     }
@@ -432,6 +555,7 @@ final class LayerRenderer {
     func finish(){
         releaseMouse()
         stopping=true
+        isPaused=true
         if socketFD>=0 {shutdown(socketFD,SHUT_RDWR)}
         panel?.delegate=nil
         panel?.close()

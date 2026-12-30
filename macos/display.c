@@ -139,7 +139,7 @@ static int serve(int s) {
     if(n<(ssize_t)D_HEAD) return 0;
     switch(m.type){
     case D_DISPLAY:
-        composer=s;m.type=D_HELLO;m.w=width;m.h=height;m.hz=hz;m.dpi=width>height?160:320;
+        composer=s;m.type=D_HELLO;m.w=width;m.h=height;m.hz=hz;m.dpi=width==384?171:width==896?90:width>height?160:320;
         reply(s,&m,-1);printf("Display connected %dx%d\n",width,height);break;
     case D_ALLOC:case D_PLAIN:allocate(s,&m);break;
     case D_FREE:release(lookup(m.seq));break;

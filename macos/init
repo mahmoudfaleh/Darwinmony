@@ -73,6 +73,12 @@ if [ -x /root/system/bin/init ]; then
     busybox mount -t tmpfs tmpfs /root/dev/__parameters__ || fail parameters
     dpi=320
     [ "$profile" = desktop ] && dpi=160
+    case "$cmd" in
+        *fastdisplay=1*)
+            dpi=171
+            [ "$profile" = desktop ] && dpi=90
+            echo "Performance display at $dpi dpi";;
+    esac
     xml=/root/sys_prod/etc/window/resources/display_manager_config.xml
     if [ -f "$xml" ]; then
         busybox sed -i "s|<dpi>[0-9]*</dpi>|<dpi>$dpi</dpi>|" "$xml"

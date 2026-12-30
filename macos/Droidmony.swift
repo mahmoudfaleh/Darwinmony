@@ -23,6 +23,8 @@ let package = "moe.n4tsu.ash"
     static var reserved = Set<String>()
     init(_ item: Machine) {
         edition = item
+        _smooth = AppStorage(wrappedValue:false,item.id+".smooth")
+        _performance = AppStorage(wrappedValue:true,item.id+".performance")
         _capture = AppStorage(wrappedValue:true,item.id+".capture")
         _audio = AppStorage(wrappedValue:true,item.id+".audio")
         _fps = AppStorage(wrappedValue:60,item.id+".fps")
@@ -40,11 +42,11 @@ let package = "moe.n4tsu.ash"
             log = "Local system image unavailable. Check Files/Droidmony/Images/" + edition.baseName + ".qcow2 and the VM disk."
             return
         }
-        let display=MetalScreen(desktop:edition.pc)
+        let display=MetalScreen(desktop:edition.pc,performance:performance,smooth:smooth)
         screen=display
-        let args = edition.bootArguments(full:full,headless:display != nil) + (display?.args ?? []) + [
+        let args = edition.bootArguments(full:full,headless:display != nil,performance:performance) + (display?.args ?? []) + [
             "-kernel",bundle+"Resources/linux","-initrd",bundle+"Resources/initrd",
-            "-append","console=ttyAMA0 quiet panic=1 container=1 grow=1 wifi=1 profile="+edition.rawValue.lowercased()]
+            "-append","console=ttyAMA0 quiet panic=1 container=1 grow=1 wifi=1 profile="+edition.rawValue.lowercased()+(display?.fast==true ? " fastdisplay=1":"")]
         run("Local VM",bin+"qemu-system-aarch64",args)
         if task != nil {
             display?.onClose={ [weak self] in self?.stop() }
@@ -57,6 +59,8 @@ let package = "moe.n4tsu.ash"
     @Published var viewer = false
     @Published var log = ""
     @Published var settings = false
+    @AppStorage("smooth") var smooth = false
+    @AppStorage("performance") var performance = true
     @AppStorage("capture") var capture = true
     @AppStorage("audio") var audio = true
     @AppStorage("fps") var fps = 60
@@ -350,7 +354,16 @@ struct Library: View {
         VStack(spacing:0) {
             row("Status","info.circle",m.idle ? (e.ready ? "Stopped" : "Waiting for system image") : m.busy)
             row("Architecture","cpu","ARM64 · Apple Hypervisor")
-            row("Display","display",e.pc ? "1600 × 1000" : "720 × 1440")
+            row("Display","display",m.performance ? (e.pc ? "896 × 560" : "384 × 768") : (e.pc ? "1600 × 1000" : "720 × 1440"))
+            HStack {
+                Toggle("Performance mode",isOn:$m.performance)
+                    .help("Use a smaller guest display and scale it on the GPU. Turn off to restore full resolution.")
+                Spacer()
+                Toggle("Smooth motion",isOn:$m.smooth)
+                    .help("Metal estimates intermediate frames between updates. Adds 25 ms of delay and may introduce artifacts.")
+            }
+                .toggleStyle(.switch).disabled(!m.idle)
+
             row("Machine",e.symbol,e.model)
             row("HarmonyOS","square.stack.3d.up",e.version)
             row("Memory","memorychip","\(e.ram) GiB")

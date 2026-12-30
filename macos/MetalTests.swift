@@ -79,6 +79,30 @@ import MetalKit
                 print("Metal",w,"direct GPU surface",frame[0].shared != nil)
             }
         }
+        // Exercise the motion pipeline and its queue using a known fade.
+        for (w,h) in [(384,768),(896,560)] {
+            func solid(_ value:Int32)->GuestLayer {
+                let t=surfaces.acquire(w,h,w*4)!
+                memset(t.buffer!.contents(),value,w*h*4)
+                return GuestLayer(fields:[2,0,Float(1).bitPattern,1,0,0,UInt32(w),UInt32(h),0,0,UInt32(w),UInt32(h),UInt32(w),UInt32(h),UInt32(w*4),12],data:Data(),shared:t)
+            }
+            let first=solid(30),last=solid(70)
+            var q=MotionQueue()
+            q.push([first],at:0)
+            q.push([last],at:0.02)
+            let mid=q.sample(at:0.035)!
+            precondition(abs(mid.phase-0.5)<0.001)
+            let cmd=r.render(mid.frame,size:SIMD2(Float(w),Float(h)),target:tex,previous:mid.previous,phase:mid.phase)!
+            cmd.waitUntilCompleted()
+            precondition(cmd.status == .completed)
+            var pixel:UInt32=0
+            tex.getBytes(&pixel,bytesPerRow:4,from:MTLRegionMake2D(0,0,1,1),mipmapLevel:0)
+            precondition(pixel==0xff323232)
+            precondition(q.sample(at:0.05)?.previous==nil && q.drained)
+            q.push([first],at:1)
+            precondition(q.sample(at:1)?.previous==nil)
+            print("Motion midpoint and stall handling passed",w,h)
+        }
         // Sparse updates must preserve untouched blocks across submissions.
         let queue=FrameRestore()
         var output=[UInt32](repeating:0,count:1024)

@@ -11,6 +11,7 @@ p.add_argument('--app',type=Path,default=Path('/Applications/Darwinmony.app'))
 p.add_argument('--metal-probe',type=Path)
 p.add_argument('--diagnostic',action='store_true')
 p.add_argument('--wifi',action='store_true')
+p.add_argument('--performance',action='store_true')
 args=p.parse_args()
 desktop=args.profile=='desktop'
 name='MateBook-105' if desktop else 'Pura-107'
@@ -25,9 +26,11 @@ if not disk.exists():
     size=json.loads(subprocess.check_output(['qemu-img','info','--output=json',str(base)]))['virtual-size']
     subprocess.run(['qemu-img','create','-f','qcow2','-b',str(base.resolve()),'-F','raw' if base.suffix=='.raw' else 'qcow2',disk,str(max(32<<30,size))],check=True)
 w,h=(1600,1000) if desktop else (720,1440)
+if args.performance: w,h=(896,560) if desktop else (384,768)
 with tempfile.TemporaryDirectory(dir='/tmp') as temp, log.open('wb') as stream:
     monitor=temp+'/qmp'
     params='console=ttyAMA0 quiet panic=1 container=1 grow=1 profile='+args.profile
+    if args.performance: params+=' fastdisplay=1'
     if args.wifi: params+=' wifi=1'
     if args.diagnostic: params+=' diagnostic=1'
     cmd=['qemu-system-aarch64','-machine','virt','-accel','hvf','-cpu','host',
@@ -49,7 +52,7 @@ with tempfile.TemporaryDirectory(dir='/tmp') as temp, log.open('wb') as stream:
         while not Path(monitor).exists() and proc.poll() is None and time.monotonic()-start<15: time.sleep(.1)
         if args.metal_probe:
             while not Path(video).exists() and proc.poll() is None and time.monotonic()-start<15: time.sleep(.01)
-            probe=subprocess.Popen([args.metal_probe.resolve(),video,args.profile,out/'metal.png'])
+            probe=subprocess.Popen([args.metal_probe.resolve(),video,args.profile,out/'metal.png']+(['--performance'] if args.performance else []))
         conn=socket.socket(socket.AF_UNIX)
         conn.settimeout(20)
         conn.connect(monitor)

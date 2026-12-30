@@ -6,7 +6,9 @@ import CoreImage
     static func main(){
         let path=CommandLine.arguments[1],desktop=CommandLine.arguments[2]=="desktop"
         let file=URL(fileURLWithPath:CommandLine.arguments[3])
-        let w=desktop ? 1600:720,h=desktop ? 1000:1440
+        let fast=CommandLine.arguments.contains("--performance")
+        let w=fast ? (desktop ? 896:384):(desktop ? 1600:720)
+        let h=fast ? (desktop ? 560:768):(desktop ? 1000:1440)
         guard let device=MTLCreateSystemDefaultDevice(),let renderer=LayerRenderer(device) else {exit(1)}
         let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:w,height:h,mipmapped:false)
         desc.usage=[.shaderRead,.renderTarget]
@@ -35,6 +37,7 @@ import CoreImage
         }
         let start=ProcessInfo.processInfo.systemUptime
         var epoch=0.0,base=0
+        var previous=[GuestLayer](),changed=0
         let surfaces=SurfacePool(device)
         while let frame=GuestLayer.receive(fd,width:w,height:h,pool:surfaces) {
             autoreleasepool {
@@ -42,10 +45,16 @@ import CoreImage
                 cmd.waitUntilCompleted()
                 guard cmd.status == .completed else {exit(4)}
                 count+=1
+                if previous.count != frame.count || !zip(previous,frame).allSatisfy({$0.fields==$1.fields && $0.data==$1.data}) {
+                    changed+=1
+                }
+                previous=frame
                 let now=ProcessInfo.processInfo.systemUptime-start
                 if now-epoch>=2 {
                     print("Metal FPS",Double(count-base)/(now-epoch),"frames",count-base,
                           "seconds",now-epoch,"shared layers in last frame",frame.filter{$0.shared != nil}.count)
+                    print("Distinct guest FPS",Double(changed)/(now-epoch),"changed frames",changed)
+                    changed=0
                     epoch=now
                     base=count
                 }

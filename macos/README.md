@@ -2,8 +2,8 @@
 
 A new installation starts with an empty library. Connect the Files drive and open Darwinmony in Applications. Select **+** or **Command-N**, name your VM, choose Phone or Desktop, set memory and storage and click **Create**. Play starts a local VM in a Metal window. No Android device is needed for this path.
 
-- **Phone** uses the Pura 70 Pro+ 7.0.0.107 firmware at 720 × 1440.
-- **Desktop** uses the MateBook Pro 7.0.0.105 firmware at 1600 × 1000.
+- **Phone** uses the Pura 70 Pro+ 7.0.0.107 firmware at 384 × 768 in Performance mode or 720 × 1440 at full resolution.
+- **Desktop** uses the MateBook Pro 7.0.0.105 firmware at 896 × 560 in Performance mode or 1600 × 1000 at full resolution.
 - Select **Full Screen** to start in full screen. In the guest window press **Control-Option-G** to release the mouse and **Control-Command-F** to toggle full screen. Press **F12** (or **Fn-F12**) in the Metal window to send the guest power key. Click inside Desktop to capture the mouse. Click or drag on Phone to send touch input. Use **Stop** in the library before ejecting Files. Stop requests a disk sync and powers off the VM. Save work first.
 - Each machine uses up to six virtual CPUs, leaving at least two logical CPUs for macOS on this Mac. The default allocation on this Mac is 6 GiB of memory and a 48 GiB disk. The disk grows with use. Allow memory for macOS and other VMs when running more than one.
 - **Android Device** is an optional separate USB viewer. It requires an Android device supported by upstream Droidmony with USB debugging approved. Left Option releases its captured mouse.
@@ -15,6 +15,12 @@ Keep the entire /Volumes/Files/Droidmony folder together. Images/Pura-107.qcow2 
 ## How local startup works
 
 QEMU runs an Alpine Linux ARM64 kernel through Apple's Hypervisor framework. Inside the VM, the upstream msh runtime starts the adjusted HarmonyOS userspace from a growing ext4 filesystem. The VM uses the Skia backend. During primary account creation the VM temporarily excludes Foundation from the guest freeze watchdog to allow the first bundle scan to finish. It removes the exception after the guest reports completion. Mesa Lavapipe executes guest Vulkan commands on CPU. A private virtio serial connection transfers layers to the Mac. The guest sends changed 1 KiB blocks for the first full-screen RGBA plane. On the Mac, a fixed Vulkan compute shader running through MoltenVK reconstructs the plane in GPU memory. The viewer copies a completed snapshot to a shared Metal surface. If the Vulkan module is unavailable at startup, the receiver reconstructs blocks on the CPU. Additional compatible RGBA layers stream directly into shared Metal buffers. This path does not forward general guest Vulkan commands. A Metal shader on the Mac GPU handles scaling, clipping, rotation, blending and presentation. Guest timing targets 120 Hz. On Desktop the accelerated display temporarily selects the fixed 120 Hz strategy. Phone retains the adaptive 60–120 Hz mode after a forced high-refresh test ended in repeated SceneBoard exits. For Phone boots with a primary account, init temporarily filters SceneBoard freeze reports until boot completion or a four-minute timeout, then clears the filter. Metal reuses completed textures and keeps the newest pending frame while AppKit is busy. Actual frame rates depend on the guest, transport and connected display. Run one VM at a time for the best performance on a 16 GiB Mac. If Metal is unavailable the app can fall back to the QEMU Cocoa framebuffer at 60 Hz with Control-Option-G and Command-F shortcuts. The local VM uses a virtual Wi-Fi network called **Darwinmony**. It shares the Mac's connection through QEMU user networking, with no inbound port forwarding. If it does not join automatically, select Darwinmony in the guest's Wi-Fi settings. No password is required. It does not scan nearby networks or access Mac Wi-Fi credentials. The VM has no audio device or shared Mac folders. This is experimental and does not boot Huawei's hardware kernel.
+
+## Display performance
+
+Performance mode is on by default for local Metal sessions. Phone renders at 384 × 768 and Desktop at 896 × 560. Metal scales to the window. The reduced internal resolution can soften text. Switch it off before launch for 720 × 1440 or 1600 × 1000. The fallback framebuffer stays at full resolution.
+
+Smooth motion is optional and off by default. It buffers 25 ms of guest updates and estimates intermediate images on the GPU for compatible single-layer frames. It can introduce interpolation artifacts. It skips interpolation across stalls and layout changes. The window counter counts changing guest updates received by the view, excluding interpolated images. Actual presentation is limited by the monitor.
 
 ## Building
 
@@ -56,7 +62,7 @@ swiftc -O -parse-as-library macos/MetalScreen.swift macos/MetalProbe.swift -o bu
 DARWINMONY_RESTORE="$PWD/build/Darwinmony.app/Contents/Frameworks/Restore.dylib" python3 macos/boot-test.py phone --diagnostic --seconds 1800 --metal-probe build/MetalProbe --output /Volumes/Files/Droidmony/Build/phone-metal
 ```
 
-Add `--wifi` to boot-test.py to enable shared networking. Without the flag, diagnostic boots stay offline. Inspect serial.log and either metal.png or display.ppm. The Metal probe samples frames offscreen. It reports completed frames over intervals of at least two seconds. Idle periods remain in these intervals. The counters do not measure physical display refresh. A working framebuffer or an init message alone does not establish that a user can interact with HarmonyOS.
+Add `--performance` to boot-test.py for the lower resolution and matched guest density. The probe reports distinct guest updates separately from total submissions, without interpolation. Add `--wifi` to boot-test.py to enable shared networking. Without the flag, diagnostic boots stay offline. Inspect serial.log and either metal.png or display.ppm. The Metal probe samples frames offscreen. It reports completed frames over intervals of at least two seconds. Idle periods remain in these intervals. The counters do not measure physical display refresh. A working framebuffer or an init message alone does not establish that a user can interact with HarmonyOS.
 
 ## Verification on Apple M4
 
