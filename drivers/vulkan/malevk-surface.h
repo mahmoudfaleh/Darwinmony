@@ -8,7 +8,7 @@ static void trace(const char* event,const char* detail=""){
 #ifdef MALEVK_GUEST_LOG
     static u32 lines;
     if(__atomic_fetch_add(&lines,1,__ATOMIC_RELAXED)>=96)return;
-    int fd=open("/log/malemony.log",O_WRONLY|O_APPEND|O_CREAT|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0600);
+    int fd=open("/dev/msh/malemony.log",O_WRONLY|O_APPEND|O_CREAT|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0600);
     if(fd<0)return;
     struct stat st;
     if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size<262144){
@@ -31,11 +31,11 @@ template<class T> VkResult list(u32* count,T* dst,const T* src,u32 size){
 }
 static const VkExtensionProperties instanceExt[]={
     {"VK_KHR_surface",25},{"VK_OHOS_surface",1},{"VK_EXT_headless_surface",1},
-    {"VK_KHR_get_physical_device_properties2",2}};
+    {"VK_KHR_get_physical_device_properties2",2},{"VK_KHR_external_semaphore_capabilities",1}};
 static const VkExtensionProperties deviceExt[]={
     {"VK_KHR_swapchain",70},{"VK_OHOS_native_buffer",11},{"VK_OHOS_external_memory",1},
     {"VK_KHR_get_memory_requirements2",1},{"VK_KHR_bind_memory2",1},
-    {"VK_KHR_dedicated_allocation",3}};
+    {"VK_KHR_dedicated_allocation",3},{"VK_KHR_external_semaphore",1},{"VK_KHR_external_semaphore_fd",1}};
 template<unsigned N> bool supported(const VkExtensionProperties (&available)[N],u32 n,const char*const* names){
     for(u32 i=0;i<n;i++){
         bool found=false;
@@ -100,21 +100,7 @@ static VkResult wait(VkDevice,u32 n,const VkFence* f,VkBool32 all,u64 timeout){
         usleep(100);
     }
 }
-static VkResult semaphore(VkDevice,const VkSemaphoreCreateInfo* ci,const VkAllocationCallbacks* cb,VkSemaphore* out){
-    if(cb||ci->pNext||ci->flags)return VK_ERROR_FEATURE_NOT_PRESENT;
-    *out=VkSemaphore(new Sync{});
-    return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
-}
-static void destroySemaphore(VkDevice,VkSemaphore s,const VkAllocationCallbacks*){delete (Sync*)s;}
-static bool consume(u32 n,const VkSemaphore* sem){
-    for(u32 j=0;j<n;j++)if(!((Sync*)sem[j])->get())return false;
-    for(u32 j=0;j<n;j++)((Sync*)sem[j])->set(false);
-    return true;
-}
-static void signal(VkSemaphore sem,VkFence f){
-    if(sem)((Sync*)sem)->set(true);
-    if(f)((Sync*)f)->set(true);
-}
+#include "malevk-semaphore.h"
 static VkResult waitFd(int fd){return ready(fd)?VK_SUCCESS:VK_ERROR_DEVICE_LOST;}
 using namespace malevk;
 struct Program {

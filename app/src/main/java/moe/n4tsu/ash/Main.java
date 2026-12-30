@@ -222,7 +222,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     android.graphics.Bitmap z = b; h.post(() -> { logo.setImageBitmap(z); logo.setVisibility(View.VISIBLE); }); }
   java.lang.Process run(File out, String... a) throws IOException { return run(out, java.util.Collections.emptyMap(), a); }
   java.lang.Process run(File out, java.util.Map<String, String> more, String... a) throws IOException { ProcessBuilder p = new ProcessBuilder(a); p.environment().clear(); p.environment().put("PATH", "/system/bin:/bin"); p.environment().putAll(more); p.redirectErrorStream(true); out.delete(); p.redirectOutput(ProcessBuilder.Redirect.appendTo(out)); return p.start(); }
-  void dirs() { for (String d : "log mnt/sandbox mnt/data updater eng_system eng_chipset module_update dev/unix/socket dev/memcg dev/cpuset dev/cpuctl dev/__parameters__ storage config cust data tmp sys".split(" ")) new File(root, d).mkdirs(); new File(base, "run").mkdirs(); }
+  void dirs() { for (String d : "log dev/msh mnt/sandbox mnt/data updater eng_system eng_chipset module_update dev/unix/socket dev/memcg dev/cpuset dev/cpuctl dev/__parameters__ storage config cust data tmp sys".split(" ")) new File(root, d).mkdirs(); new File(base, "run").mkdirs(); }
   static void wipe(File f) { File[] l = f.listFiles(); if (l != null) for (File x : l) { if (!java.nio.file.Files.isSymbolicLink(x.toPath())) wipe(x); x.delete(); } }
   static FileDescriptor touch, keys; static int down;
   /** HarmonyOS reads the fingers from a pipe that it takes for the kernel's touch screen (runtime/dev.cc answers its questions about it). These files describe it as the kernel would. */

@@ -42,6 +42,7 @@ static void render_location(const char* label,u64 address){
 }
 static void report_render_fault(Info* info,Uc* u){
     say("render_service SIGSEGV code=%d null-page=%d\n",(u64)info->code,(u64)(info->addr<4096));
+    if(!u->pc)say("render_service null call first argument zero=%d\n",(u64)(u->x[0]==0));
     render_location("pc",u->pc);
     render_location("caller",u->x[30]&0x0000fffffffffffful);
 }

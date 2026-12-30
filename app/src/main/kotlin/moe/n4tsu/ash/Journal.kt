@@ -33,7 +33,7 @@ object Journal {
     fun pack(c: Context, d: Device, up: Boolean, out: OutputStream) { val base = Store.folder(c, d.id); ZipOutputStream(out.buffered()).use { z ->
         fun put(n: String, from: () -> InputStream) { try { from().use { i -> z.putNextEntry(ZipEntry(n)); i.copyTo(z); z.closeEntry() } } catch (e: IOException) { android.util.Log.w("msh", "logs: $n", e) } }
         put("about.txt") { ("Malemony ${Installer.version(c)}, parts ${Installer.parts(c)}\nAndroid ${android.os.Build.VERSION.RELEASE} (${android.os.Build.VERSION.SDK_INT}), ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, ${android.os.Build.SOC_MODEL}, kernel ${android.system.Os.uname().release}\n\n" + Store.read(Record.file(base))).byteInputStream() }
-        val graphics = File(base, "root/log/malemony.log")
+        val graphics = File(base, "root/dev/msh/malemony.log")
         if (graphics.isFile) put("malemony.log") {
             if (graphics.canonicalFile != graphics.absoluteFile) throw IOException("Unexpected graphics log path")
             DataInputStream(graphics.inputStream()).use { input ->

@@ -5,6 +5,7 @@
 #include "malevk-dispatch.h"
 #include "malevk-texture.h"
 
+namespace wsi { static void trace(const char*,const char*); }
 
 namespace {
 using namespace malevk;
@@ -277,6 +278,8 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,c
     ENTRY(vkGetFenceStatus,wsi::status)
     ENTRY(vkWaitForFences,wsi::wait)
     ENTRY(vkResetFences,wsi::reset)
+    ENTRY(vkImportSemaphoreFdKHR,wsi::importSemaphore)
+    ENTRY(vkGetSemaphoreFdKHR,wsi::exportSemaphore)
     ENTRY(vkCreateSemaphore,wsi::semaphore)
     ENTRY(vkDestroySemaphore,wsi::destroySemaphore)
     ENTRY(vkCreateCommandPool,wsi::pool)

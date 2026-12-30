@@ -10,11 +10,13 @@ static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhys
     PFN_vkCreateDevice create=(PFN_vkCreateDevice)get(instance,"vkCreateDevice");
     PFN_vkGetDeviceProcAddr deviceProc=(PFN_vkGetDeviceProcAddr)get(instance,"vkGetDeviceProcAddr");
     if(!create||!deviceProc)return 8;
-    const char* names[]={"VK_OHOS_native_buffer","VK_OHOS_external_memory"};
+    const char* names[]={"VK_OHOS_native_buffer","VK_OHOS_external_memory",
+        "VK_KHR_bind_memory2","VK_KHR_get_memory_requirements2",
+        "VK_KHR_external_semaphore","VK_KHR_external_semaphore_fd"};
     float priority=1;
     VkDeviceQueueCreateInfo queue={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,NULL,0,0,1,&priority};
     VkDeviceCreateInfo info={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.queueCreateInfoCount=1,
-        .pQueueCreateInfos=&queue,.enabledExtensionCount=2,.ppEnabledExtensionNames=names};
+        .pQueueCreateInfos=&queue,.enabledExtensionCount=sizeof(names)/sizeof(names[0]),.ppEnabledExtensionNames=names};
     // The renderer queries this chain and passes it straight to vkCreateDevice.
     PFN_vkGetPhysicalDeviceFeatures2KHR query=(PFN_vkGetPhysicalDeviceFeatures2KHR)get(instance,"vkGetPhysicalDeviceFeatures2KHR");
     if(!query)return 12;
@@ -47,7 +49,19 @@ static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhys
         VkSubmitInfo batch={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO};
         if(q&&submit(q,1,&batch,VK_NULL_HANDLE)==VK_SUCCESS&&wait(q)==VK_SUCCESS)stage=0;
         else stage=11;
+        const char* required[]={"vkAllocateMemory","vkBindImageMemory","vkBindImageMemory2","vkCreateImage",
+            "vkCreateSemaphore","vkDestroyImage","vkDestroySemaphore","vkDeviceWaitIdle","vkFreeMemory",
+            "vkGetImageMemoryRequirements","vkQueueSubmit","vkGetNativeBufferPropertiesOHOS",
+            "vkQueueSignalReleaseImageOHOS","vkImportSemaphoreFdKHR","vkGetSemaphoreFdKHR"};
+        unsigned count=sizeof(required)/sizeof(required[0]),found=0;
+        for(unsigned i=0;i<count;i++){
+            if(deviceProc(d,required[i]))found++;
+            else fprintf(stderr,"Missing renderer function %s\n",required[i]);
+        }
+        fprintf(stderr,"Renderer device functions %u/%u\n",found,count);
         if(!native)stage=13;
+        else if(found!=count)stage=14;
+        else if(!queue2)stage=15;
     }
     if(destroy)destroy(d,NULL);
     return stage;
@@ -60,8 +74,9 @@ static int discover(void){
     if(!get)return 2;
     PFN_vkCreateInstance make=(PFN_vkCreateInstance)get(NULL,"vkCreateInstance");
     if(!make)return 3;
-    const char* ext="VK_KHR_get_physical_device_properties2";
-    VkInstanceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.enabledExtensionCount=1,.ppEnabledExtensionNames=&ext};
+    const char* ext[]={"VK_KHR_get_physical_device_properties2","VK_KHR_external_semaphore_capabilities"};
+    VkApplicationInfo app={.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO,.apiVersion=VK_API_VERSION_1_2};
+    VkInstanceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.pApplicationInfo=&app,.enabledExtensionCount=2,.ppEnabledExtensionNames=ext};
     VkInstance i=NULL;
     VkResult r=make(&ci,NULL,&i);
     if(r){fprintf(stderr,"vkCreateInstance returned %d\n",r);return 4;}

@@ -30,7 +30,7 @@ static VkResult VKAPI_CALL devices(VkInstance instance,u32* n,VkPhysicalDevice* 
 }
 static VkResult VKAPI_CALL extensions(const char* layer,u32* n,VkExtensionProperties* out){
     if(layer)return VK_ERROR_LAYER_NOT_PRESENT;
-    return wsi::list(n,out,wsi::instanceExt,4);
+    return wsi::list(n,out,wsi::instanceExt,sizeof(wsi::instanceExt)/sizeof(wsi::instanceExt[0]));
 }
 static VkResult VKAPI_CALL deviceExtensions(VkPhysicalDevice,const char* layer,u32* n,VkExtensionProperties* out){
     if(layer)return VK_ERROR_LAYER_NOT_PRESENT;
@@ -191,6 +191,8 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInst
     PROC(vkGetPhysicalDeviceSurfacePresentModesKHR,wsi::modes)
     PROC(vkDestroyInstance,discovery::destroy)
     PROC(vkEnumeratePhysicalDevices,discovery::devices)
+    PROC(vkGetPhysicalDeviceExternalSemaphoreProperties,wsi::semaphoreProperties)
+    PROC(vkGetPhysicalDeviceExternalSemaphorePropertiesKHR,wsi::semaphoreProperties)
     PROC(vkGetPhysicalDeviceProperties2,discovery::properties2)
     PROC(vkGetPhysicalDeviceProperties2KHR,discovery::properties2)
     PROC(vkGetPhysicalDeviceFeatures2,discovery::features2)

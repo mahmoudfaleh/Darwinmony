@@ -70,3 +70,27 @@ Stage 12 means the features query was missing. Stage 13 means the native
 buffer properties callback was missing. These checks cover dispatch, not
 an actual guest boot or all native buffer formats. Run `sh tests/malevk.sh`
 with the system Vulkan loader and development libraries on the library path.
+
+## V15 renderer dispatch and synchronization
+
+The V14 tablet report passed both lookups in the helper but still showed
+a null call at the same native buffer site. In the matching firmware,
+`RsVulkanInterface::SetupDeviceProcAddresses` checks 15 function pointers
+before reporting success. With the extensions available in V14 the local
+loader test resolved 13, missing `vkImportSemaphoreFdKHR` and
+`vkGetSemaphoreFdKHR`. V15 resolves all 15 locally.
+
+Look for `Renderer device functions 15/15` in the GPU driver log. Stage 14
+identifies missing functions by name and stage 15 indicates a missing
+queue2 lookup. This probe runs in its own process. A pass cannot establish
+that the real renderer finished initializing. The runtime records whether
+the first argument of a null call was zero. At the specific V14 call site
+this argument is the Vulkan device. Driver traces now use the launcher's
+guest directory `/dev/msh` and are exported as `malemony.log`.
+
+The bridge supports temporary SYNC_FD imports on binary semaphores. Waiting
+consumes the imported payload and restores the previous state. Export
+transfers an imported descriptor or returns Vulkan's signaled value (-1)
+for completed synchronous work. Opaque descriptors and timeline semaphores
+are unsupported. Host tests simulate readiness using a pipe. Device sync
+files still require testing on the tablet.

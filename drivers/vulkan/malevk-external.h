@@ -50,6 +50,8 @@ static VkDeviceSize allocationBytes(const BufferHandle* h){
     return VkDeviceSize(st.st_size);
 }
 static VkResult nativeProperties(VkDevice,const OH_NativeBuffer* b,VkNativeBufferPropertiesOHOS* out){
+    static bool logged;
+    if(!__atomic_exchange_n(&logged,true,__ATOMIC_RELAXED))wsi::trace("native buffer properties called","");
     NativeAPI api;
     if(!b||!out||!api.open())return VK_ERROR_INVALID_EXTERNAL_HANDLE;
     auto h=api.handle(b);

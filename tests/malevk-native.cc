@@ -18,6 +18,7 @@ static int nativeRefs=0;
 extern "C" BufferHandle* OH_NativeBuffer_GetBufferHandle(const OH_NativeBuffer* p){return (BufferHandle*)p;}
 extern "C" int OH_NativeBuffer_Reference(OH_NativeBuffer*){nativeRefs++;return 0;}
 extern "C" int OH_NativeBuffer_Unreference(OH_NativeBuffer*){nativeRefs--;return 0;}
+#include "malevk-semaphore.h"
 int main(){
     using namespace wsi;
     // A query must clear unsupported feature bits even with a private node
@@ -52,6 +53,7 @@ int main(){
     Guest guestDevice;
     assert((void*)&guestDevice==(void*)&guestDevice.context.loaderDispatch);
     VkDevice d=VkDevice(&guestDevice);
+    testSemaphore(d);
     VkQueue q=VkQueue(&guestDevice.context.queue);
     VkSurfaceCreateInfoOHOS sci{VK_STRUCTURE_TYPE_SURFACE_CREATE_INFO_OHOS};
     sci.window=(OHNativeWindow*)target;
