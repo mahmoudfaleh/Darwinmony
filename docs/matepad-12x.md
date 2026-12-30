@@ -39,3 +39,31 @@ c++ -std=c++17 tests/backend.cc -o /tmp/backend && /tmp/backend
 The loader checks KGSL first and then Mali, returning incompatible-driver
 when neither opens. This does not detect the kbase ABI. No guest installation
 is required for the probe. To undo the source change, revert the probe commit.
+
+### Version 2 — Maleoon 920A
+
+The first on-device test reported Android API 31, arm64, Maleoon 920A,
+Vulkan 1.3 and app access to hvgr0. EGL native fence and buffer readback
+passed. For 257 pixels the EGL allocation used 320 RGBA pixels per row
+(1280 bytes), while the independent linear Vulkan allocation used 1536
+bytes. Neither pitch is a universal GPU constant.
+
+The Android Vulkan driver advertised hardware buffer import and fence FD
+support. It did not advertise dma-buf external memory, external memory FD
+or DRM format modifiers. The guest ICD currently relies on those features.
+Do not map hvgr0 to kbase.
+
+Version 2 replaces the Android linear test with a same-process socket pair
+test. It uses the display allocator's padded dimensions and usage flags,
+imports the received Android hardware buffer into Vulkan, clears it, releases
+ownership to the foreign queue family, exports a sync file and checks the
+visible pixels through the original allocation. A returned FD of -1 means
+already signaled and leaves actual FD polling untested. The desktop build
+still runs the linear baseline. To update an existing test install, set
+PROBE_KEY to the absolute path of its original test.p12 when building.
+
+A pass would validate a host primitive only. The guest still needs a command
+transport and resource tracking on Android. The existing display socket passes
+a pixel FD, which is insufficient to reconstruct a full Android native handle.
+Guest composition, blur, input, rotation, audio, reboot and performance have
+not been verified on this model.

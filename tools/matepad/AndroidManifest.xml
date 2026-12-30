@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.darwinmony.probe" android:versionCode="1" android:versionName="1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.darwinmony.probe" android:versionCode="2" android:versionName="2">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="31"/>
     <application android:label="MatePad GPU Check" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
         <activity android:name=".Check" android:exported="true">

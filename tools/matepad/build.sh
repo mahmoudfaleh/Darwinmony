@@ -18,7 +18,7 @@ fi
 cd "$out"
 zip -q base.apk classes.dex lib/arm64-v8a/libprobe.so
 "$BT/zipalign" -p 4 base.apk aligned.apk
-keytool -genkeypair -keystore test.p12 -storepass android -alias test -keyalg RSA -validity 365 -dname CN=LocalProbe
+if [ -n "${PROBE_KEY:-}" ]; then cp "$PROBE_KEY" test.p12; else keytool -genkeypair -keystore test.p12 -storepass android -alias test -keyalg RSA -validity 365 -dname CN=LocalProbe; fi
 "$BT/apksigner" sign --ks test.p12 --ks-pass pass:android --out MatePad-GPU.apk aligned.apk
 "$BT/apksigner" verify --verbose MatePad-GPU.apk
 "$BT/aapt" dump badging MatePad-GPU.apk

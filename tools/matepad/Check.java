@@ -29,7 +29,7 @@ public class Check extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(panel);
         setContentView(scroll);
-        String info = "MatePad GPU Check  /  Android host\n" + Build.MODEL +
+        String info = "MatePad GPU Check v2  /  Android host\n" + Build.MODEL +
             " · API " + Build.VERSION.SDK_INT + " · " + Build.SUPPORTED_ABIS[0] +
             "\nKernel " + System.getProperty("os.version") + "\n";
         if (Build.VERSION.SDK_INT >= 31) info += "SoC " + Build.SOC_MODEL + "\n";

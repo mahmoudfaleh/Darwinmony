@@ -5,6 +5,8 @@ set -eu
 classify() {
     report=$(cat)
     case "$report" in
+        *Maleoon*920A*)
+            echo "Maleoon 920A. No verified GPU backend. Test Android hardware buffer import. Do not select the Kirin 990 build.";;
         *Maleoon*|*Maleon*|*T90A*|*T92B*)
             echo "MatePad candidate. No verified GPU backend. Do not select the Kirin 990 build.";;
         *Mali-G76*)

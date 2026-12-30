@@ -14,7 +14,15 @@ using std::to_string;
 #define TRY(call) do { VkResult r=(call); if(r!=VK_SUCCESS) { \
     out += string(#call).substr(0,string(#call).find('('))+" returned "+to_string(r)+"\n"; return false; } } while(0)
 
+#ifdef __ANDROID__
+#include <vulkan/vulkan_android.h>
+#include "bridge.h"
+#endif
+
 struct Test {
+#ifdef __ANDROID__
+    Bridge bridge;
+#endif
     VkInstance instance{};
     VkDevice device{};
     VkImage image{};
@@ -25,6 +33,7 @@ struct Test {
 
     ~Test() {
         if(device) {
+            if(shared) vkDeviceWaitIdle(device);
             vkDestroyFence(device,fence,nullptr);
             vkDestroyCommandPool(device,pool,nullptr);
             vkDestroyImage(device,image,nullptr);
@@ -34,8 +43,12 @@ struct Test {
         if(instance) vkDestroyInstance(instance,nullptr);
     }
 
+    bool shared=false;
     bool run() {
         VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        app.apiVersion=VK_API_VERSION_1_1;
+        if(shared) ci.pApplicationInfo=&app;
         TRY(vkCreateInstance(&ci,nullptr,&instance));
         uint32_t count=0;
         TRY(vkEnumeratePhysicalDevices(instance,&count,nullptr));
@@ -70,6 +83,17 @@ struct Test {
         queueInfo.queueFamilyIndex=q; queueInfo.queueCount=1; queueInfo.pQueuePriorities=&priority;
         VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         dc.queueCreateInfoCount=1; dc.pQueueCreateInfos=&queueInfo;
+        const char* required[]={"VK_ANDROID_external_memory_android_hardware_buffer",
+                                "VK_EXT_queue_family_foreign","VK_KHR_external_fence_fd"};
+        if(shared) {
+            if(props.apiVersion<VK_API_VERSION_1_1) return false;
+            for(auto name:required) {
+                bool found=false;
+                for(auto &e:extensions) if(!strcmp(name,e.extensionName)) found=true;
+                if(!found) { out+=string("Missing ")+name+"\n"; return false; }
+            }
+            dc.enabledExtensionCount=3; dc.ppEnabledExtensionNames=required;
+        }
         TRY(vkCreateDevice(gpu,&dc,nullptr,&device));
         VkQueue queue;
         vkGetDeviceQueue(device,q,0,&queue);
@@ -80,23 +104,52 @@ struct Test {
         im.extent={W,H,1}; im.mipLevels=im.arrayLayers=1;
         im.samples=VK_SAMPLE_COUNT_1_BIT; im.tiling=VK_IMAGE_TILING_LINEAR;
         im.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        TRY(vkCreateImage(device,&im,nullptr,&image));
-        VkMemoryRequirements req;
-        vkGetImageMemoryRequirements(device,image,&req);
-        VkPhysicalDeviceMemoryProperties mp;
-        vkGetPhysicalDeviceMemoryProperties(gpu,&mp);
-        uint32_t i=0;
-        for(;i<mp.memoryTypeCount;i++)
-            if((req.memoryTypeBits&(1u<<i)) &&
-               (mp.memoryTypes[i].propertyFlags&VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) break;
-        if(i==mp.memoryTypeCount) { out+="No mappable linear image\n"; return false; }
-        VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,req.size,i};
-        TRY(vkAllocateMemory(device,&alloc,nullptr,&memory));
-        TRY(vkBindImageMemory(device,image,memory,0));
-        VkImageSubresource sub{VK_IMAGE_ASPECT_COLOR_BIT,0,0};
-        VkSubresourceLayout layout;
-        vkGetImageSubresourceLayout(device,image,&sub,&layout);
-        out+="RGBA8 257 × 129 · row bytes "+to_string(layout.rowPitch)+"\n";
+        VkSubresourceLayout layout{};
+#ifdef __ANDROID__
+        if(shared) {
+            if(!bridge.allocate(out)) return false;
+            auto getProps=(PFN_vkGetAndroidHardwareBufferPropertiesANDROID)
+                vkGetDeviceProcAddr(device,"vkGetAndroidHardwareBufferPropertiesANDROID");
+            if(!getProps) return false;
+            VkAndroidHardwareBufferPropertiesANDROID ahb{VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
+            TRY(getProps(device,bridge.received,&ahb));
+            if(!ahb.memoryTypeBits) return false;
+            VkExternalMemoryImageCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
+            external.handleTypes=VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+            im.pNext=&external;
+            im.extent={bridge.desc.width,bridge.desc.height,1};
+            im.tiling=VK_IMAGE_TILING_OPTIMAL;
+            im.usage|=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+            TRY(vkCreateImage(device,&im,nullptr,&image));
+            VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+            dedicated.image=image;
+            VkImportAndroidHardwareBufferInfoANDROID importInfo{
+                VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID,&dedicated,bridge.received};
+            VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,&importInfo,
+                ahb.allocationSize,(uint32_t)__builtin_ctz(ahb.memoryTypeBits)};
+            TRY(vkAllocateMemory(device,&allocation,nullptr,&memory));
+            TRY(vkBindImageMemory(device,image,memory,0));
+            out+="PASS · Vulkan AHB import\n";
+        } else
+#endif
+        {
+            TRY(vkCreateImage(device,&im,nullptr,&image));
+            VkMemoryRequirements req;
+            vkGetImageMemoryRequirements(device,image,&req);
+            VkPhysicalDeviceMemoryProperties mp;
+            vkGetPhysicalDeviceMemoryProperties(gpu,&mp);
+            uint32_t i=0;
+            for(;i<mp.memoryTypeCount;i++)
+                if((req.memoryTypeBits&(1u<<i)) &&
+                   (mp.memoryTypes[i].propertyFlags&VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) break;
+            if(i==mp.memoryTypeCount) { out+="No mappable linear image\n"; return false; }
+            VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,req.size,i};
+            TRY(vkAllocateMemory(device,&alloc,nullptr,&memory));
+            TRY(vkBindImageMemory(device,image,memory,0));
+            VkImageSubresource sub{VK_IMAGE_ASPECT_COLOR_BIT,0,0};
+            vkGetImageSubresourceLayout(device,image,&sub,&layout);
+            out+="RGBA8 257 × 129 · row bytes "+to_string(layout.rowPitch)+"\n";
+        }
         VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,nullptr,0,q};
         TRY(vkCreateCommandPool(device,&pc,nullptr,&pool));
         VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,nullptr,
@@ -114,14 +167,33 @@ struct Test {
         VkClearColorValue color={{1,0,1,1}};
         vkCmdClearColorImage(cmd,image,b.newLayout,&color,1,&b.subresourceRange);
         b.oldLayout=b.newLayout; b.srcAccessMask=b.dstAccessMask; b.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
+        if(shared) {
+            b.srcQueueFamilyIndex=q;
+            b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_FOREIGN_EXT;
+            b.dstAccessMask=0;
+        }
         vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,
                              0,0,nullptr,0,nullptr,1,&b);
         TRY(vkEndCommandBuffer(cmd));
         VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        VkExportFenceCreateInfo exportInfo{VK_STRUCTURE_TYPE_EXPORT_FENCE_CREATE_INFO};
+        exportInfo.handleTypes=VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT;
+        if(shared) fc.pNext=&exportInfo;
         TRY(vkCreateFence(device,&fc,nullptr,&fence));
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         submit.commandBufferCount=1; submit.pCommandBuffers=&cmd;
         TRY(vkQueueSubmit(queue,1,&submit,fence));
+#ifdef __ANDROID__
+        if(shared) {
+            auto getFd=(PFN_vkGetFenceFdKHR)vkGetDeviceProcAddr(device,"vkGetFenceFdKHR");
+            if(!getFd) return false;
+            VkFenceGetFdInfoKHR info{VK_STRUCTURE_TYPE_FENCE_GET_FD_INFO_KHR,nullptr,fence,
+                                     VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT};
+            int fd=-1;
+            TRY(getFd(device,&info,&fd));
+            return bridge.verify(fd,out);
+        }
+#endif
         TRY(vkWaitForFences(device,1,&fence,VK_TRUE,UINT64_MAX));
         void *ptr;
         TRY(vkMapMemory(device,memory,0,VK_WHOLE_SIZE,0,&ptr));
@@ -166,8 +238,9 @@ static string renderer() {
 }
 extern "C" JNIEXPORT jstring JNICALL Java_org_darwinmony_probe_Check_probe(JNIEnv *env,jclass) {
     Test t;
+    t.shared=true;
     t.out=renderer()+"\n";
-    if(!t.run()) t.out+="Host test did not pass";
+    if(!t.run()) t.out+="Shared Vulkan test did not pass";
     return env->NewStringUTF(t.out.c_str());
 }
 #else
