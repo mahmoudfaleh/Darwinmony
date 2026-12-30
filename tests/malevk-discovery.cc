@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include "malevk-transfer.h"
 int main(){
     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     VkInstance instance{};
@@ -19,13 +20,17 @@ int main(){
     VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,nullptr,0,0,1,&priority};
     VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dc.queueCreateInfoCount=1;dc.pQueueCreateInfos=&q;
+    const char* extensions[]={"VK_OHOS_native_buffer","VK_OHOS_external_memory"};
     for(int j=0;j<3;j++){
+        dc.enabledExtensionCount=j?2:0;
+        dc.ppEnabledExtensionNames=extensions;
         VkDevice d{};
         auto r=vkCreateDevice(gpu,&dc,nullptr,&d);
         if(r){fprintf(stderr,"device error %d\n",r);return 1;}
         VkQueue queue{};
         vkGetDeviceQueue(d,0,0,&queue);
         assert(queue && !vkQueueWaitIdle(queue));
+        if(j==1)transfers(d,queue);
         VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,4096,0};
         VkDeviceMemory mem{};
         assert(!vkAllocateMemory(d,&ai,nullptr,&mem));

@@ -14,12 +14,18 @@ static int localConnect(){return dup(endpoint);}
 #include "../native/malevk/render.cc"
 #include "malevk-mesh.h"
 
+static int nativeRefs=0;
+extern "C" BufferHandle* OH_NativeBuffer_GetBufferHandle(const OH_NativeBuffer* p){return (BufferHandle*)p;}
+extern "C" int OH_NativeBuffer_Reference(OH_NativeBuffer*){nativeRefs++;return 0;}
+extern "C" int OH_NativeBuffer_Unreference(OH_NativeBuffer*){nativeRefs--;return 0;}
 int main(){
     using namespace wsi;
     Renderer host;
     assert(!host.init(nullptr,256,128));
-    int target[2];assert(!pipe(target));
+    int target[2]={memfd_create("native-buffer",0),-1};
+    assert(target[0]>=0&&!ftruncate(target[0],256*128*4));
     Guest guestDevice;
+    assert((void*)&guestDevice==(void*)&guestDevice.context.loaderDispatch);
     VkDevice d=VkDevice(&guestDevice);
     VkQueue q=VkQueue(&guestDevice.context.queue);
     VkSurfaceCreateInfoOHOS sci{VK_STRUCTURE_TYPE_SURFACE_CREATE_INFO_OHOS};
@@ -43,6 +49,31 @@ int main(){
     im.arrayLayers=im.mipLevels=1;im.samples=VK_SAMPLE_COUNT_1_BIT;im.usage=ci.imageUsage;
     VkImage imported;
     assert(!createImage(d,&im,nullptr,&imported));
+    handle.stride=256*4;handle.size=handle.stride*128;
+    auto native=(OH_NativeBuffer*)&handle;
+    VkNativeBufferFormatPropertiesOHOS fmt{VK_STRUCTURE_TYPE_NATIVE_BUFFER_FORMAT_PROPERTIES_OHOS};
+    VkNativeBufferPropertiesOHOS props{VK_STRUCTURE_TYPE_NATIVE_BUFFER_PROPERTIES_OHOS,&fmt};
+    assert(!nativeProperties(d,native,&props)&&props.memoryTypeBits==1&&props.allocationSize==256*128*4);
+    assert(fmt.format==VK_FORMAT_R8G8B8A8_UNORM);
+    VkExternalMemoryImageCreateInfo ex{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,nullptr,
+        VK_EXTERNAL_MEMORY_HANDLE_TYPE_OH_NATIVE_BUFFER_BIT_OHOS};
+    im.pNext=&ex;
+    VkImage ext;
+    assert(!createImage(d,&im,nullptr,&ext));
+    VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,nullptr,ext};
+    VkImportNativeBufferInfoOHOS importInfo{VK_STRUCTURE_TYPE_IMPORT_NATIVE_BUFFER_INFO_OHOS,&dedicated,native};
+    VkMemoryAllocateInfo externalAlloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,&importInfo,props.allocationSize,0};
+    VkDeviceMemory extMemory;
+    handle.stride=1;
+    assert(allocate(d,&externalAlloc,nullptr,&extMemory)==VK_ERROR_INVALID_EXTERNAL_HANDLE&&!nativeRefs);
+    handle.stride=256*4;
+    assert(!allocate(d,&externalAlloc,nullptr,&extMemory)&&nativeRefs==1);
+    assert(bindImage(d,ext,extMemory,4)==VK_ERROR_INVALID_EXTERNAL_HANDLE);
+    assert(!bindImage(d,ext,extMemory,0));
+    OH_NativeBuffer* exported=nullptr;
+    VkMemoryGetNativeBufferInfoOHOS exportInfo{VK_STRUCTURE_TYPE_MEMORY_GET_NATIVE_BUFFER_INFO_OHOS,nullptr,extMemory};
+    assert(!nativeExport(d,&exportInfo,&exported)&&exported==native&&nativeRefs==2);
+    OH_NativeBuffer_Unreference(exported);
     MeshTest mesh(d,VkRenderPass(1),guestGetDeviceProcAddr);
     VkDescriptorSetLayoutBinding binding{7,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
     VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,1,&binding};
@@ -90,14 +121,14 @@ int main(){
         });
         u32 idx;
         if(frame<2)assert(!acquire(d,chain,UINT64_MAX,nullptr,nullptr,&idx));
-        else assert(!acquireNative(d,imported,-1,nullptr,nullptr));
+        else if(frame!=4)assert(!acquireNative(d,imported,-1,nullptr,nullptr));
         Command c;
         auto cmd=VkCommandBuffer(&c);
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         assert(!Context::begin(cmd,&bi));
         VkClearValue clear{};clear.color.float32[frame%4]=1;clear.color.float32[3]=1;
         VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        rp.renderPass=VkRenderPass(1);rp.framebuffer=VkFramebuffer(frame<2?imgs[idx]:imported);
+        rp.renderPass=VkRenderPass(1);rp.framebuffer=VkFramebuffer(frame<2?imgs[idx]:frame==4?ext:imported);
         rp.renderArea.extent=ci.imageExtent;rp.clearValueCount=1;rp.pClearValues=&clear;
         beginPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
         if(frame>=3)mesh.draw(cmd);
@@ -124,7 +155,7 @@ int main(){
         if(frame<2){
             VkPresentInfoKHR info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,nullptr,0,nullptr,1,&chain,&idx};
             assert(!present(q,&info));
-        }else{
+        }else if(frame!=4){
             int fd=0;assert(!releaseNative(q,0,nullptr,imported,&fd)&&fd==-1);
         }
         VkImageSubresource sub{VK_IMAGE_ASPECT_COLOR_BIT,0,0};
@@ -145,10 +176,13 @@ int main(){
     assert(!freeSets(d,pool,1,&set));
     dropDescriptorPool(d,pool,nullptr);dropSampler(d,di.sampler,nullptr);
     destroyView(d,di.imageView,nullptr);destroyImage(d,texture,nullptr);drop(d,memory,nullptr);
+    destroyImage(d,ext,nullptr);drop(d,extMemory,nullptr);
+    assert(!nativeRefs&&fcntl(handle.fd,F_GETFD)>=0);
+    puts("Dedicated OHOS native buffer import, reference lifetime and render passed");
     destroyImage(d,imported,nullptr);
     u32 idx;assert(!acquire(d,chain,UINT64_MAX,nullptr,nullptr,&idx));
     wsi::destroy(d,chain,nullptr); // abort an outstanding buffer
     destroySurface(nullptr,s,nullptr);
-    close(target[0]);close(target[1]);
+    close(target[0]);
     puts("Mock OHOS window and native-buffer paths: FD transfer and real Vulkan RGB readback, indexed and instanced strip passed");
 }

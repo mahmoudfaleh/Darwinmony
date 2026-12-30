@@ -7,7 +7,10 @@ static VkResult usage(VkDevice,VkFormat f,VkImageUsageFlags,u64* out){
     *out=0x308;return VK_SUCCESS;
 }
 static VkResult nativeImage(const VkImageCreateInfo* ci,VkImage* out){
+    bool external=false;
     for(auto p=(const VkBaseInStructure*)ci->pNext;p;p=p->pNext){
+        if(p->sType==VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO)
+            external=((const VkExternalMemoryImageCreateInfo*)p)->handleTypes==VK_EXTERNAL_MEMORY_HANDLE_TYPE_OH_NATIVE_BUFFER_BIT_OHOS;
         if(int(p->sType)!=1000453001)continue;
         auto h=((const NativeInfo*)p)->handle;
         if(!h||h->fd<0||h->format!=12||h->width<=0||h->height<=0||
@@ -23,7 +26,15 @@ static VkResult nativeImage(const VkImageCreateInfo* ci,VkImage* out){
         t->w=h->width;t->h=h->height;
         *out=VkImage(t);return VK_SUCCESS;
     }
-    return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if(!external||ci->flags||ci->imageType!=VK_IMAGE_TYPE_2D||ci->extent.depth!=1||
+       !ci->extent.width||ci->extent.width>16384||!ci->extent.height||ci->extent.height>16384||
+       ci->format!=VK_FORMAT_R8G8B8A8_UNORM||ci->arrayLayers!=1||ci->mipLevels!=1||
+       ci->tiling!=VK_IMAGE_TILING_OPTIMAL||ci->samples!=VK_SAMPLE_COUNT_1_BIT||
+       ci->usage!=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    auto t=new Target{};
+    if(!t)return VK_ERROR_OUT_OF_HOST_MEMORY;
+    t->w=ci->extent.width;t->h=ci->extent.height;t->external=true;
+    *out=VkImage(t);return VK_SUCCESS;
 }
 static VkResult acquireNative(VkDevice d,VkImage image,int fd,VkSemaphore sem,VkFence f){
     auto r=waitFd(fd);
@@ -37,13 +48,26 @@ static VkResult releaseNative(VkQueue q,u32 n,const VkSemaphore* sem,VkImage ima
     if(!t||((Guest*)((Context::Queue*)q)->owner)->image(image)||!t->acquired||!consume(n,sem))return VK_ERROR_OUT_OF_DATE_KHR;
     t->acquired=false;if(fd)*fd=-1;return VK_SUCCESS;
 }
+struct Transfer {
+    u8 *dst,*src;
+    u32 bytes,rows,dstStride,srcStride,pattern;
+    void run()const{
+        if(!src){
+            for(u32 j=0;j<bytes;j+=4)memcpy(dst+j,&pattern,4);
+        }else for(u32 j=0;j<rows;j++)memmove(dst+j*dstStride,src+j*srcStride,bytes);
+    }
+};
 struct Command {
     Context ctx;
+    VkDevice device{};
+    Transfer transfers[64]{};
+    u32 transferCount=0;
     DrawState state{},draws[MaxPrograms]{};
     u32 count=0;
     Target* target=nullptr;
     Command* next=nullptr;
 };
+#include "malevk-transfer.h"
 #include "malevk-pipeline.h"
 #include "malevk-compat.h"
 struct Pool { Command* first=nullptr; };
@@ -76,7 +100,7 @@ static VkResult commands(VkDevice d,const VkCommandBufferAllocateInfo* ci,VkComm
             memset(out,0,ci->commandBufferCount*sizeof(*out));
             return VK_ERROR_OUT_OF_HOST_MEMORY;
         }
-        set_loader_magic_value(c);
+        c->device=d;set_loader_magic_value(c);
         c->next=p->first;p->first=c;out[i]=VkCommandBuffer(c);
     }
     return VK_SUCCESS;
@@ -136,7 +160,9 @@ static VkResult submit(VkQueue queue,u32 n,const VkSubmitInfo* batches,VkFence f
         if(b.pNext||!consume(b.waitSemaphoreCount,b.pWaitSemaphores))return VK_ERROR_FEATURE_NOT_PRESENT;
         for(u32 i=0;i<b.commandBufferCount;i++){
             auto c=(Command*)b.pCommandBuffers[i];
-            if(c->ctx.state!=Context::Executable||!c->target)return VK_ERROR_FEATURE_NOT_PRESENT;
+            if(!c||c->ctx.state!=Context::Executable)return VK_ERROR_FEATURE_NOT_PRESENT;
+            for(u32 k=0;k<c->transferCount;k++)c->transfers[k].run();
+            if(!c->target)continue;
             auto r=c->target->render(c->ctx.recorder,c->draws,c->count);
             if(r)return r;
         }

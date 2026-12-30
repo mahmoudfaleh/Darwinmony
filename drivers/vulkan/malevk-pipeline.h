@@ -1,9 +1,9 @@
 // Included inside wsi after Command. Pipelines own copies of shader code.
 // Buffer bytes are read at submit time so mapped writes after recording work.
 static VkResult createBuffer(VkDevice,const VkBufferCreateInfo* ci,const VkAllocationCallbacks* cb,VkBuffer* out){
-    if(cb||ci->pNext||ci->flags||!ci->size||ci->size>65536||
+    if(cb||ci->pNext||ci->flags||!ci->size||ci->size>4*1024*1024||
        ci->sharingMode!=VK_SHARING_MODE_EXCLUSIVE||
-       ci->usage&~(VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT))
+       ci->usage&~(VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT))
         return VK_ERROR_FEATURE_NOT_PRESENT;
     *out=VkBuffer(new Buffer{u32(ci->size),ci->usage});
     return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -108,7 +108,7 @@ static VkResult pipelines(VkDevice d,VkPipelineCache cache,u32 n,const VkGraphic
 }
 static void destroyPipeline(VkDevice,VkPipeline p,const VkAllocationCallbacks*){delete (Program*)p;}
 static VkResult begin(VkCommandBuffer cmd,const VkCommandBufferBeginInfo* ci){
-    if(Context::from(cmd).socket<0){auto c=(Command*)cmd;c->state={};c->count=0;}
+    if(Context::from(cmd).socket<0){auto c=(Command*)cmd;c->state={};c->count=c->transferCount=0;c->target=nullptr;}
     return Context::begin(cmd,ci);
 }
 static void bindSets(VkCommandBuffer cmd,VkPipelineBindPoint point,VkPipelineLayout layout,u32 first,

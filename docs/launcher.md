@@ -36,3 +36,5 @@ The initial locally signed launcher APK uses the unchanged Mesa and HUKS
 binaries from NarYuki/Droidmony v0.2.0. The upstream APK was checked against
 its published SHA-256 digest
 `677ff3cda274d7450d34e5cb1d8da7ee2bf8045ed8021f699888548af74fbdb3`.
+
+See [V12 guest device startup](malevk-v12.md) for the device and queue check.

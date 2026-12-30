@@ -15,13 +15,15 @@ struct Slot {
     bool mapped=false;
     void reset(){free(data);*this={};}
 };
+#include "malevk-external.h"
 struct Guest {
     Context context;
+    NativeMemory imports[16];
     Session session;
 
     struct Image {
         u64 token,memory;
-        u32 offset,w,h;
+        u32 offset,w,h,usage;
         u32 bytes()const{return w*h*4;}
     } images[16]{};
     Image* image(VkImage h){
@@ -50,10 +52,44 @@ struct Guest {
     }
 };
 Guest* guest(VkDevice d){return reinterpret_cast<Guest*>(d);}
+static VkResult nativeExport(VkDevice d,const VkMemoryGetNativeBufferInfoOHOS* info,OH_NativeBuffer** out){
+    if(!info||!out)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+    for(auto& m:guest(d)->imports)if(m.token&&m.token==u64(info->memory)){
+        if(m.api.retain(m.buffer))return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+        *out=m.buffer;return VK_SUCCESS;
+    }
+    return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+}
+static VkResult importMemory(VkDevice d,const VkMemoryAllocateInfo* info,VkDeviceMemory* out){
+    OH_NativeBuffer* b=nullptr;
+    VkImage image{};
+    for(auto p=(const VkBaseInStructure*)info->pNext;p;p=p->pNext){
+        if(p->sType==VK_STRUCTURE_TYPE_IMPORT_NATIVE_BUFFER_INFO_OHOS)
+            b=((const VkImportNativeBufferInfoOHOS*)p)->buffer;
+        else if(p->sType==VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO){
+            auto i=(const VkMemoryDedicatedAllocateInfo*)p;
+            if(i->buffer)return VK_ERROR_FEATURE_NOT_PRESENT;
+            image=i->image;
+        }else return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+    if(!b)return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto g=guest(d);
+    for(auto& m:g->imports)if(!m.token){
+        if(!m.api.handle&&!m.api.open())return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+        auto h=m.api.handle(b);
+        if(info->allocationSize!=allocationBytes(h)||m.api.retain(b))return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+        m.buffer=b;m.dedicated=image;m.width=h->width;m.height=h->height;
+        m.fd=fcntl(h->fd,F_DUPFD_CLOEXEC,0);
+        if(m.fd<0){m.reset();return VK_ERROR_OUT_OF_HOST_MEMORY;}
+        m.token=++g->serial;*out=VkDeviceMemory(m.token);return VK_SUCCESS;
+    }
+    return VK_ERROR_TOO_MANY_OBJECTS;
+}
 VkResult VKAPI_CALL allocate(VkDevice d,const VkMemoryAllocateInfo* info,const VkAllocationCallbacks* cb,VkDeviceMemory* out){
-    if(!d||!info||!out||cb||info->pNext||info->sType!=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO||
+    if(!d||!info||!out||cb||info->sType!=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO||
        info->memoryTypeIndex||!info->allocationSize)return VK_ERROR_FEATURE_NOT_PRESENT;
     auto g=guest(d);
+    if(info->pNext)return importMemory(d,info,out);
     if(info->allocationSize>4*1024*1024-g->used)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     auto m=g->create(g->memory,u32(info->allocationSize));
     if(!m)return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -63,6 +99,7 @@ VkResult VKAPI_CALL allocate(VkDevice d,const VkMemoryAllocateInfo* info,const V
 }
 void VKAPI_CALL drop(VkDevice d,VkDeviceMemory handle,const VkAllocationCallbacks*){
     auto g=guest(d);
+    for(auto& m:g->imports)if(m.token&&m.token==u64(handle)){m.reset();return;}
     if(auto m=g->find(g->memory,u64(handle))){g->used-=m->size;m->reset();}
 }
 VkResult VKAPI_CALL map(VkDevice d,VkDeviceMemory handle,VkDeviceSize offset,VkDeviceSize size,VkMemoryMapFlags flags,void** out){
@@ -149,6 +186,8 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,c
     ENTRY(vkGetDeviceQueue,getQueue)
     ENTRY(vkDeviceWaitIdle,deviceIdle)
     ENTRY(vkQueueWaitIdle,queueIdle)
+    ENTRY(vkGetNativeBufferPropertiesOHOS,nativeProperties)
+    ENTRY(vkGetMemoryNativeBufferOHOS,nativeExport)
     ENTRY(vkCreateImage,createImage)
     ENTRY(vkDestroyImage,destroyImage)
     ENTRY(vkGetImageMemoryRequirements,requirements)
@@ -197,7 +236,12 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,c
     ENTRY(vkCmdPushConstants,wsi::constants)
     ENTRY(vkCmdDraw,wsi::draw)
     ENTRY(vkCmdEndRenderPass,Context::endPass)
-    ENTRY(vkEndCommandBuffer,Context::end)
+    ENTRY(vkEndCommandBuffer,wsi::endCommand)
+    ENTRY(vkCmdFillBuffer,wsi::fill)
+    ENTRY(vkCmdCopyBuffer,wsi::copyBuffer)
+    ENTRY(vkCmdClearColorImage,wsi::clearImage)
+    ENTRY(vkCmdCopyImageToBuffer,wsi::readImage)
+    ENTRY(vkCmdCopyBufferToImage,wsi::writeImage)
     ENTRY(vkCreateSwapchainKHR,wsi::create)
     ENTRY(vkDestroySwapchainKHR,wsi::destroy)
     ENTRY(vkGetSwapchainImagesKHR,wsi::images)

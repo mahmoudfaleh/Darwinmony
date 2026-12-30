@@ -1,0 +1,67 @@
+// Reproduce the startup workload from tests/dev.cc through the system loader,
+// without depending on an Android kernel or a running display server.
+static void transfers(VkDevice d,VkQueue q){
+    VkCommandPool pool;
+    VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    assert(!vkCreateCommandPool(d,&pc,nullptr,&pool));
+    VkCommandBuffer commands[3];
+    VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,nullptr,pool,VK_COMMAND_BUFFER_LEVEL_PRIMARY,3};
+    assert(!vkAllocateCommandBuffers(d,&ca,commands));
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VkSubmitInfo batch{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    batch.commandBufferCount=1;
+    auto run=[&](unsigned i){
+        batch.pCommandBuffers=commands+i;
+        assert(!vkEndCommandBuffer(commands[i]));
+        assert(!vkQueueSubmit(q,1,&batch,nullptr));
+        assert(!vkQueueWaitIdle(q));
+    };
+    assert(!vkBeginCommandBuffer(commands[0],&begin));run(0);
+    VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bc.size=1u<<20;bc.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    VkBuffer b;
+    assert(!vkCreateBuffer(d,&bc,nullptr,&b));
+    VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,bc.size,0};
+    VkDeviceMemory mem;
+    assert(!vkAllocateMemory(d,&ma,nullptr,&mem));
+    assert(!vkBindBufferMemory(d,b,mem,0));
+    void* ptr;
+    assert(!vkMapMemory(d,mem,0,VK_WHOLE_SIZE,0,&ptr));
+    auto p=(uint32_t*)ptr;
+    p[0]=0;
+    assert(!vkBeginCommandBuffer(commands[1],&begin));
+    vkCmdFillBuffer(commands[1],b,0,VK_WHOLE_SIZE,0x12345678);
+    assert(!p[0]);
+    run(1);
+    assert(p[0]==0x12345678&&p[262143]==0x12345678);
+    VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ic.imageType=VK_IMAGE_TYPE_2D;ic.format=VK_FORMAT_R8G8B8A8_UNORM;
+    ic.extent={256,256,1};ic.mipLevels=ic.arrayLayers=1;ic.samples=VK_SAMPLE_COUNT_1_BIT;
+    ic.usage=VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    VkImage image;
+    assert(!vkCreateImage(d,&ic,nullptr,&image));
+    VkMemoryRequirements req;
+    vkGetImageMemoryRequirements(d,image,&req);
+    ma.allocationSize=req.size;
+    VkDeviceMemory pixels;
+    assert(!vkAllocateMemory(d,&ma,nullptr,&pixels));
+    assert(!vkBindImageMemory(d,image,pixels,0));
+    assert(!vkBeginCommandBuffer(commands[2],&begin));
+    VkClearColorValue color{{1,.5f,0,1}};
+    VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.image=image;barrier.subresourceRange=range;barrier.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+    barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(commands[2],VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+    vkCmdClearColorImage(commands[2],image,VK_IMAGE_LAYOUT_GENERAL,&color,1,&range);
+    VkMemoryBarrier sync{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT};
+    vkCmdPipelineBarrier(commands[2],VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&sync,0,nullptr,0,nullptr);
+    VkBufferImageCopy region{0,0,0,{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},{0,0,0},{256,256,1}};
+    vkCmdCopyImageToBuffer(commands[2],image,VK_IMAGE_LAYOUT_GENERAL,b,1,&region);
+    run(2);
+    assert(p[0]==0xff0080ff&&p[65535]==0xff0080ff&&p[65536]==0x12345678);
+    vkDestroyCommandPool(d,pool,nullptr);
+    vkDestroyImage(d,image,nullptr);vkFreeMemory(d,pixels,nullptr);
+    vkUnmapMemory(d,mem);vkDestroyBuffer(d,b,nullptr);vkFreeMemory(d,mem,nullptr);
+    puts("OHOS device creation, empty commands, buffer fill and RGBA8 transfer passed");
+}

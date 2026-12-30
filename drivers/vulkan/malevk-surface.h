@@ -33,7 +33,7 @@ static const VkExtensionProperties instanceExt[]={
     {"VK_KHR_surface",25},{"VK_OHOS_surface",1},{"VK_EXT_headless_surface",1},
     {"VK_KHR_get_physical_device_properties2",2}};
 static const VkExtensionProperties deviceExt[]={
-    {"VK_KHR_swapchain",70},{"VK_OHOS_native_buffer",11}};
+    {"VK_KHR_swapchain",70},{"VK_OHOS_native_buffer",11},{"VK_OHOS_external_memory",1}};
 template<unsigned N> bool supported(const VkExtensionProperties (&available)[N],u32 n,const char*const* names){
     for(u32 i=0;i<n;i++){
         bool found=false;
@@ -187,8 +187,9 @@ struct Target {
     u32 w{},h{};
     int fd=-1;
     void* buffer{};
-    bool acquired=false;
+    bool acquired=false,external=false;
     VkResult render(malevk::Recorder& rec,const DrawState* draws,u32 count){
+        if(external&&fd<0)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
         if(!acquired)return VK_ERROR_OUT_OF_DATE_KHR;
         if(fd<0)return VK_SUCCESS; // Headless presentation discards pixels.
         malevk::Session session;

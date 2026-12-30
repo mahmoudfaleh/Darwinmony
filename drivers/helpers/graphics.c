@@ -4,6 +4,36 @@
 #include <dlfcn.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
+// Use the same OHOS device request as tests/dev.cc. Instance enumeration
+// alone cannot tell whether the firmware can create a rendering queue.
+static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhysicalDevice gpu){
+    PFN_vkCreateDevice create=(PFN_vkCreateDevice)get(instance,"vkCreateDevice");
+    PFN_vkGetDeviceProcAddr deviceProc=(PFN_vkGetDeviceProcAddr)get(instance,"vkGetDeviceProcAddr");
+    if(!create||!deviceProc)return 8;
+    const char* names[]={"VK_OHOS_native_buffer","VK_OHOS_external_memory"};
+    float priority=1;
+    VkDeviceQueueCreateInfo queue={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,NULL,0,0,1,&priority};
+    VkDeviceCreateInfo info={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.queueCreateInfoCount=1,
+        .pQueueCreateInfos=&queue,.enabledExtensionCount=2,.ppEnabledExtensionNames=names};
+    VkDevice d=NULL;
+    VkResult r=create(gpu,&info,NULL,&d);
+    fprintf(stderr,"OHOS Vulkan device creation returned %d\n",r);
+    if(r!=VK_SUCCESS||!d)return 9;
+    PFN_vkDestroyDevice destroy=(PFN_vkDestroyDevice)deviceProc(d,"vkDestroyDevice");
+    PFN_vkGetDeviceQueue getQueue=(PFN_vkGetDeviceQueue)deviceProc(d,"vkGetDeviceQueue");
+    PFN_vkQueueSubmit submit=(PFN_vkQueueSubmit)deviceProc(d,"vkQueueSubmit");
+    PFN_vkQueueWaitIdle wait=(PFN_vkQueueWaitIdle)deviceProc(d,"vkQueueWaitIdle");
+    int stage=10;
+    if(destroy&&getQueue&&submit&&wait){
+        VkQueue q=NULL;
+        getQueue(d,0,0,&q);
+        VkSubmitInfo batch={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        if(q&&submit(q,1,&batch,VK_NULL_HANDLE)==VK_SUCCESS&&wait(q)==VK_SUCCESS)stage=0;
+        else stage=11;
+    }
+    if(destroy)destroy(d,NULL);
+    return stage;
+}
 static int discover(void){
     void* lib=dlopen("libvulkan.so",RTLD_LOCAL|RTLD_NOW);
     if(!lib)lib=dlopen("/system/lib64/ndk/libvulkan.so",RTLD_LOCAL|RTLD_NOW);
@@ -26,7 +56,7 @@ static int discover(void){
     if(devices(i,&count,&gpu)>=0&&count){
         VkPhysicalDeviceProperties p={0};props(gpu,&p);
         fprintf(stderr,"Vulkan guest device: %.255s\n",p.deviceName);
-        status=strcmp(p.deviceName,"Malemony display bridge")?7:0;
+        status=strcmp(p.deviceName,"Malemony display bridge")?7:check_device(get,i,gpu);
     }
     destroy(i,NULL);
     return status;
@@ -87,7 +117,7 @@ int main(void){
     int g=check_gles("/vendor/lib64/passthrough/libmalegles.so");
     fprintf(stderr,"GLES shader draw and readback: %s (%d)\n",g?"failed":"passed",g);
     int v=discover();
-    fprintf(stderr,"Firmware Vulkan discovery: %s (%d)\n",v?"failed":"passed",v);
+    fprintf(stderr,"Firmware Vulkan device and queue: %s (%d)\n",v?"failed":"passed",v);
     return v||g;
 }
 #endif

@@ -23,5 +23,5 @@ for mode in flat single dual sparse; do
     "$out/$mode" "$out/libmalevk.so"
 done
 "$cxx" -std=c++17 -Iprotocol -Idrivers -shared -fPIC tests/malevk-window.cc -o "$out/libnative_window.so"
-"$cxx" -std=c++17 -pthread -Iprotocol -Idrivers tests/malevk-native.cc -lSPIRV-Tools -lvulkan -ldl -o "$out/native"
+"$cxx" -std=c++17 -pthread -Iprotocol -Idrivers -rdynamic tests/malevk-native.cc -lSPIRV-Tools -lvulkan -ldl -o "$out/native"
 LD_LIBRARY_PATH="$out:${LD_LIBRARY_PATH:-}" "$out/native"

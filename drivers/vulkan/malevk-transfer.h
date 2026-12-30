@@ -1,0 +1,92 @@
+// Coherent guest memory operations, executed in queue order at submission.
+// These run before any render pass. Host-side textures snapshot the results.
+static VkResult endCommand(VkCommandBuffer cmd){
+    auto& x=Context::from(cmd);
+    if(x.socket<0&&x.state==Context::Recording&&!x.recorder.bad){
+        x.state=Context::Executable;
+        return VK_SUCCESS;
+    }
+    return Context::end(cmd);
+}
+static bool addTransfer(Command* c,Transfer transfer){
+    if(c->ctx.state!=Context::Recording||c->transferCount>=64){
+        c->ctx.recorder.bad=true;return false;
+    }
+    c->transfers[c->transferCount++]=transfer;return true;
+}
+static void fill(VkCommandBuffer cmd,VkBuffer handle,VkDeviceSize off,VkDeviceSize size,u32 pattern){
+    auto c=(Command*)cmd;
+    auto b=(Buffer*)handle;
+    if(!b||!b->data||!(b->usage&VK_BUFFER_USAGE_TRANSFER_DST_BIT)||off%4||off>=b->size){
+        c->ctx.recorder.bad=true;return;
+    }
+    if(size==VK_WHOLE_SIZE)size=(b->size-off)&~3ull;
+    if(size%4||size>b->size-off){c->ctx.recorder.bad=true;return;}
+    addTransfer(c,{b->data+off,nullptr,u32(size),1,0,0,pattern});
+}
+static void copyBuffer(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u32 n,const VkBufferCopy* regions){
+    auto c=(Command*)cmd;
+    auto a=(Buffer*)src,b=(Buffer*)dst;
+    if(!a||!b||!a->data||!b->data||!(a->usage&VK_BUFFER_USAGE_TRANSFER_SRC_BIT)||
+       !(b->usage&VK_BUFFER_USAGE_TRANSFER_DST_BIT)){c->ctx.recorder.bad=true;return;}
+    for(u32 j=0;j<n;j++){
+        auto& r=regions[j];
+        if(r.srcOffset>a->size||r.dstOffset>b->size||r.size>a->size-r.srcOffset||r.size>b->size-r.dstOffset){
+            c->ctx.recorder.bad=true;return;
+        }
+        if(!addTransfer(c,{b->data+r.dstOffset,a->data+r.srcOffset,u32(r.size),1}))return;
+    }
+}
+static u8* imageBytes(Command* c,VkImage image,u32 usage,u32& w,u32& h){
+    auto g=guest(c->device);
+    auto i=g->image(image);
+    if(!i||!(i->usage&usage))return nullptr;
+    auto m=g->find(g->memory,i->memory);
+    if(!m)return nullptr;
+    w=i->w;h=i->h;
+    return (u8*)m->data+i->offset;
+}
+static void clearImage(VkCommandBuffer cmd,VkImage image,VkImageLayout layout,const VkClearColorValue* color,
+                       u32 n,const VkImageSubresourceRange* ranges){
+    auto c=(Command*)cmd;u32 w,h;
+    auto ptr=imageBytes(c,image,VK_IMAGE_USAGE_TRANSFER_DST_BIT,w,h);
+    if(!ptr||n!=1||!color||!ranges||ranges->aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||
+       ranges->baseArrayLayer||ranges->baseMipLevel||
+       (ranges->layerCount!=1&&ranges->layerCount!=VK_REMAINING_ARRAY_LAYERS)||
+       (ranges->levelCount!=1&&ranges->levelCount!=VK_REMAINING_MIP_LEVELS)||
+       (layout!=VK_IMAGE_LAYOUT_GENERAL&&layout!=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)){
+        c->ctx.recorder.bad=true;return;
+    }
+    u32 pixel=0;
+    for(u32 j=0;j<4;j++){
+        float f=color->float32[j];
+        pixel|=(!(f>0)?0u:f>=1?255u:u32(f*255+0.5f))<<(j*8);
+    }
+    addTransfer(c,{ptr,nullptr,w*h*4,1,0,0,pixel});
+}
+static void regionCopy(VkCommandBuffer cmd,VkImage image,VkBuffer handle,u32 n,const VkBufferImageCopy* regions,bool upload){
+    auto c=(Command*)cmd;auto b=(Buffer*)handle;u32 w,h;
+    auto ptr=imageBytes(c,image,upload?VK_IMAGE_USAGE_TRANSFER_DST_BIT:VK_IMAGE_USAGE_TRANSFER_SRC_BIT,w,h);
+    if(!ptr||!b||!b->data||!(b->usage&(upload?VK_BUFFER_USAGE_TRANSFER_SRC_BIT:VK_BUFFER_USAGE_TRANSFER_DST_BIT))){
+        c->ctx.recorder.bad=true;return;
+    }
+    for(u32 j=0;j<n;j++){
+        auto& r=regions[j];auto sub=r.imageSubresource;
+        u32 x=r.imageOffset.x,y=r.imageOffset.y,width=r.imageExtent.width,height=r.imageExtent.height;
+        u32 row=r.bufferRowLength?r.bufferRowLength:width;
+        if(sub.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||sub.mipLevel||sub.baseArrayLayer||sub.layerCount!=1||
+           r.imageOffset.z||r.imageExtent.depth!=1||x>=w||y>=h||!width||!height||width>w-x||height>h-y||
+           row<width||row>0x3fffffff||r.bufferOffset>b->size||4*(u64(row)*(height-1)+width)>b->size-r.bufferOffset){
+            c->ctx.recorder.bad=true;return;
+        }
+        auto pixels=ptr+4*(y*w+x);auto bytes=b->data+r.bufferOffset;
+        if(!addTransfer(c,{upload?pixels:bytes,upload?bytes:pixels,width*4,height,
+                           (upload?w:row)*4,(upload?row:w)*4}))return;
+    }
+}
+static void readImage(VkCommandBuffer cmd,VkImage src,VkImageLayout,VkBuffer dst,u32 n,const VkBufferImageCopy* r){
+    regionCopy(cmd,src,dst,n,r,false);
+}
+static void writeImage(VkCommandBuffer cmd,VkBuffer src,VkImage dst,VkImageLayout,u32 n,const VkBufferImageCopy* r){
+    regionCopy(cmd,dst,src,n,r,true);
+}
