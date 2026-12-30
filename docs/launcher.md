@@ -94,3 +94,22 @@ transfers an imported descriptor or returns Vulkan's signaled value (-1)
 for completed synchronous work. Opaque descriptors and timeline semaphores
 are unsupported. Host tests simulate readiness using a pipe. Device sync
 files still require testing on the tablet.
+
+## V16 firmware-specific startup check
+
+The V15 log for Pura 70 Pro+ 7.0.0.130 SP6 reported all 15 device
+functions in the helper. The renderer itself reached the same null call
+with a zero first argument (the device). Its base device extension list
+includes nine names. V15's helper omitted maintenance1, maintenance2,
+maintenance3 and sampler_ycbcr_conversion. Replaying the firmware list
+against V15 returned VK_ERROR_EXTENSION_NOT_PRESENT before the renderer
+could populate its device callbacks.
+
+V16 uses the firmware's base list in its helper and the system loader
+regression test. Check for `Renderer profile: Pura 70 SP6, 9 device extensions`
+followed by device creation result 0 and 15/15 functions. This is a partial
+compatibility implementation for the RGBA path. The driver reports the
+descriptor layout and allocation limits it implements. Unused command
+storage is released on free, so trimming retains allocated buffers.
+YCbCr conversion stays disabled and enabling it explicitly fails. Full
+Vulkan extension conformance and a successful tablet boot remain unverified.

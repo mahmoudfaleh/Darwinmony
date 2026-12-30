@@ -191,6 +191,17 @@ static void VKAPI_CALL getQueue2(VkDevice d,const VkDeviceQueueInfo2* info,VkQue
     if(!info||info->flags){*out=VK_NULL_HANDLE;return;}
     getQueue(d,info->queueFamilyIndex,info->queueIndex,out);
 }
+// Freeing or resetting a pool already releases unused command storage.
+// Trimming must leave all allocated command buffers intact.
+static void trimPool(VkDevice,VkCommandPool,VkCommandPoolTrimFlags){}
+// The renderer enables the extension even on RGBA-only devices. Feature
+// negotiation reports samplerYcbcrConversion=false, including on this path.
+static VkResult createConversion(VkDevice,const VkSamplerYcbcrConversionCreateInfo*,
+                                 const VkAllocationCallbacks*,VkSamplerYcbcrConversion* out){
+    if(out)*out=VK_NULL_HANDLE;
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+}
+static void destroyConversion(VkDevice,VkSamplerYcbcrConversion,const VkAllocationCallbacks*){}
 static VkResult VKAPI_CALL deviceIdle(VkDevice){return VK_SUCCESS;}
 static VkResult VKAPI_CALL queueIdle(VkQueue){return VK_SUCCESS;}
 EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,const char* name){
@@ -225,6 +236,14 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,c
     ENTRY(vkUnmapMemory,unmap)
     ENTRY(vkCreateShaderModule,shader)
     ENTRY(vkDestroyShaderModule,destroyShader)
+    ENTRY(vkTrimCommandPool,trimPool)
+    ENTRY(vkTrimCommandPoolKHR,trimPool)
+    ENTRY(vkCreateSamplerYcbcrConversion,createConversion)
+    ENTRY(vkCreateSamplerYcbcrConversionKHR,createConversion)
+    ENTRY(vkDestroySamplerYcbcrConversion,destroyConversion)
+    ENTRY(vkDestroySamplerYcbcrConversionKHR,destroyConversion)
+    ENTRY(vkGetDescriptorSetLayoutSupport,wsi::layoutSupport)
+    ENTRY(vkGetDescriptorSetLayoutSupportKHR,wsi::layoutSupport)
     ENTRY(vkCreateDescriptorSetLayout,wsi::setLayout)
     ENTRY(vkDestroyDescriptorSetLayout,wsi::dropSetLayout)
     ENTRY(vkCreateDescriptorPool,wsi::descriptorPool)

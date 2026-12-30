@@ -114,11 +114,23 @@ static void features2(VkPhysicalDevice d,VkPhysicalDeviceFeatures2* p){
     for(auto q=(VkBaseOutStructure*)p->pNext;q;q=q->pNext)
         if(auto n=featureBytes(q->sType))memset((u8*)q+sizeof(*q),0,n);
 }
-static void properties2(VkPhysicalDevice d,VkPhysicalDeviceProperties2* p){properties(d,&p->properties);}
+static void properties2(VkPhysicalDevice d,VkPhysicalDeviceProperties2* p){
+    properties(d,&p->properties);
+    for(auto q=(VkBaseOutStructure*)p->pNext;q;q=q->pNext){
+        if(q->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES){
+            auto props=(VkPhysicalDeviceMaintenance3Properties*)q;
+            props->maxPerSetDescriptors=2;
+            props->maxMemoryAllocationSize=4*1024*1024;
+        }
+    }
+}
 static void memory2(VkPhysicalDevice d,VkPhysicalDeviceMemoryProperties2* p){memory(d,&p->memoryProperties);}
 static void formats2(VkPhysicalDevice d,VkFormat f,VkFormatProperties2* p){formats(d,f,&p->formatProperties);}
 static void queues2(VkPhysicalDevice d,u32* n,VkQueueFamilyProperties2* p){queues(d,n,p&&*n?&p->queueFamilyProperties:nullptr);}
 static VkResult image2(VkPhysicalDevice d,const VkPhysicalDeviceImageFormatInfo2* i,VkImageFormatProperties2* p){
+    for(auto q=(VkBaseOutStructure*)p->pNext;q;q=q->pNext)
+        if(q->sType==VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_IMAGE_FORMAT_PROPERTIES)
+            ((VkSamplerYcbcrConversionImageFormatProperties*)q)->combinedImageSamplerDescriptorCount=1;
     if(i->pNext){
         auto e=(const VkPhysicalDeviceExternalImageFormatInfo*)i->pNext;
         if(e->sType!=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO||e->pNext||

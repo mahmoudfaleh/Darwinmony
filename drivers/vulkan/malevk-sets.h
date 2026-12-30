@@ -19,16 +19,24 @@ struct DescriptorPool {
     bool individual;
     Set sets[64];
 };
-static VkResult setLayout(VkDevice,const VkDescriptorSetLayoutCreateInfo* ci,const VkAllocationCallbacks* cb,VkDescriptorSetLayout* out){
-    if(cb||ci->flags||ci->pNext||ci->bindingCount>2)return VK_ERROR_FEATURE_NOT_PRESENT;
-    SetLayout l{};
+static bool checkLayout(const VkDescriptorSetLayoutCreateInfo* ci,SetLayout& l){
+    if(!ci||ci->flags||ci->pNext||ci->bindingCount>2||(ci->bindingCount&&!ci->pBindings))return false;
     for(u32 i=0;i<ci->bindingCount;i++){
         auto& b=ci->pBindings[i];
         if(b.binding>=1024||l.find(b.binding)>=0||b.descriptorCount!=1||
            b.descriptorType!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER||
-           b.pImmutableSamplers||!b.stageFlags||(b.stageFlags&~17u))return VK_ERROR_FEATURE_NOT_PRESENT;
+           b.pImmutableSamplers||!b.stageFlags||(b.stageFlags&~17u))return false;
         l.bindings[i]=b.binding;l.stages[i]=b.stageFlags;l.count++;
     }
+    return true;
+}
+static void layoutSupport(VkDevice,const VkDescriptorSetLayoutCreateInfo* ci,VkDescriptorSetLayoutSupport* out){
+    SetLayout layout{};
+    out->supported=checkLayout(ci,layout);
+}
+static VkResult setLayout(VkDevice,const VkDescriptorSetLayoutCreateInfo* ci,const VkAllocationCallbacks* cb,VkDescriptorSetLayout* out){
+    SetLayout l{};
+    if(cb||!checkLayout(ci,l))return VK_ERROR_FEATURE_NOT_PRESENT;
     if(l.count==2&&l.bindings[0]>l.bindings[1]){
         u32* arrays[]={l.bindings,l.stages};for(auto a:arrays){u32 t=a[0];a[0]=a[1];a[1]=t;}
     }

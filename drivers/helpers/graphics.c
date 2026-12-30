@@ -4,21 +4,23 @@
 #include <dlfcn.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
-// Use the same OHOS device request as tests/dev.cc. Instance enumeration
-// alone cannot tell whether the firmware can create a rendering queue.
+// Pura 70 Pro+ 7.0.0.130 SP6, RsVulkanInterface base extension list.
+// The helper must exercise the renderer's request, including promotions.
 static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhysicalDevice gpu){
     PFN_vkCreateDevice create=(PFN_vkCreateDevice)get(instance,"vkCreateDevice");
     PFN_vkGetDeviceProcAddr deviceProc=(PFN_vkGetDeviceProcAddr)get(instance,"vkGetDeviceProcAddr");
     if(!create||!deviceProc)return 8;
-    const char* names[]={"VK_OHOS_native_buffer","VK_OHOS_external_memory",
-        "VK_KHR_bind_memory2","VK_KHR_get_memory_requirements2",
-        "VK_KHR_external_semaphore","VK_KHR_external_semaphore_fd"};
+    const char* names[]={"VK_KHR_external_semaphore_fd","VK_KHR_sampler_ycbcr_conversion",
+        "VK_KHR_maintenance1","VK_KHR_maintenance2","VK_KHR_maintenance3",
+        "VK_KHR_get_memory_requirements2","VK_KHR_bind_memory2",
+        "VK_OHOS_native_buffer","VK_OHOS_external_memory"};
+    fprintf(stderr,"Renderer profile: Pura 70 SP6, 9 device extensions\n");
     float priority=1;
     VkDeviceQueueCreateInfo queue={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,NULL,0,0,1,&priority};
     VkDeviceCreateInfo info={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.queueCreateInfoCount=1,
         .pQueueCreateInfos=&queue,.enabledExtensionCount=sizeof(names)/sizeof(names[0]),.ppEnabledExtensionNames=names};
     // The renderer queries this chain and passes it straight to vkCreateDevice.
-    PFN_vkGetPhysicalDeviceFeatures2KHR query=(PFN_vkGetPhysicalDeviceFeatures2KHR)get(instance,"vkGetPhysicalDeviceFeatures2KHR");
+    PFN_vkGetPhysicalDeviceFeatures2 query=(PFN_vkGetPhysicalDeviceFeatures2)get(instance,"vkGetPhysicalDeviceFeatures2");
     if(!query)return 12;
     VkPhysicalDeviceSamplerYcbcrConversionFeatures yuv={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES};
     struct {VkStructureType sType;void* pNext;uint32_t hint;} vendor={(VkStructureType)0x7fffffda,&yuv,0x100000};
@@ -74,9 +76,9 @@ static int discover(void){
     if(!get)return 2;
     PFN_vkCreateInstance make=(PFN_vkCreateInstance)get(NULL,"vkCreateInstance");
     if(!make)return 3;
-    const char* ext[]={"VK_KHR_get_physical_device_properties2","VK_KHR_external_semaphore_capabilities"};
+    const char* ext[]={"VK_KHR_get_physical_device_properties2"};
     VkApplicationInfo app={.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO,.apiVersion=VK_API_VERSION_1_2};
-    VkInstanceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.pApplicationInfo=&app,.enabledExtensionCount=2,.ppEnabledExtensionNames=ext};
+    VkInstanceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.pApplicationInfo=&app,.enabledExtensionCount=1,.ppEnabledExtensionNames=ext};
     VkInstance i=NULL;
     VkResult r=make(&ci,NULL,&i);
     if(r){fprintf(stderr,"vkCreateInstance returned %d\n",r);return 4;}
