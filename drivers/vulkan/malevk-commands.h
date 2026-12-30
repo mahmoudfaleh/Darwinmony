@@ -157,7 +157,9 @@ static VkResult submit(VkQueue queue,u32 n,const VkSubmitInfo* batches,VkFence f
     if(((Context::Queue*)queue)->owner->socket>=0)return Context::submit(queue,n,batches,fence);
     for(u32 j=0;j<n;j++){
         auto& b=batches[j];
-        if(b.pNext||!consume(b.waitSemaphoreCount,b.pWaitSemaphores))return VK_ERROR_FEATURE_NOT_PRESENT;
+        const VkTimelineSemaphoreSubmitInfo* values=nullptr;
+        auto readyResult=beginBatch(b,values);
+        if(readyResult!=VK_SUCCESS)return readyResult;
         for(u32 i=0;i<b.commandBufferCount;i++){
             auto c=(Command*)b.pCommandBuffers[i];
             if(!c||c->ctx.state!=Context::Executable)return VK_ERROR_FEATURE_NOT_PRESENT;
@@ -166,7 +168,13 @@ static VkResult submit(VkQueue queue,u32 n,const VkSubmitInfo* batches,VkFence f
             auto r=c->target->render(c->ctx.recorder,c->draws,c->count);
             if(r)return r;
         }
-        for(u32 i=0;i<b.signalSemaphoreCount;i++)signal(b.pSignalSemaphores[i],VK_NULL_HANDLE);
+        // Publish completion only after all command execution and host replies.
+        for(u32 i=0;i<b.signalSemaphoreCount;i++){
+            auto s=(SemaphoreState*)b.pSignalSemaphores[i];
+            if(s->timeline){
+                if(!s->advance(values->pSignalSemaphoreValues[i]))return VK_ERROR_INITIALIZATION_FAILED;
+            }else s->permanent.set(true);
+        }
     }
     signal(VK_NULL_HANDLE,fence);return VK_SUCCESS;
 }

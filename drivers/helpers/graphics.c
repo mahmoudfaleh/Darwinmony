@@ -30,6 +30,40 @@ static int check_heap(PFN_vkGetDeviceProcAddr proc,VkDevice d,const VkPhysicalDe
     }
     return 16;
 }
+// DDGR constructs a timeline with an initial value of zero before its
+// first draw. Check that exact request, then exercise both signal paths.
+static int check_timeline(PFN_vkGetDeviceProcAddr proc,VkDevice d,VkQueue q,PFN_vkQueueSubmit submit){
+    PFN_vkCreateSemaphore create=(PFN_vkCreateSemaphore)proc(d,"vkCreateSemaphore");
+    PFN_vkDestroySemaphore destroy=(PFN_vkDestroySemaphore)proc(d,"vkDestroySemaphore");
+    PFN_vkGetSemaphoreCounterValue readValue=(PFN_vkGetSemaphoreCounterValue)proc(d,"vkGetSemaphoreCounterValue");
+    PFN_vkSignalSemaphore signalValue=(PFN_vkSignalSemaphore)proc(d,"vkSignalSemaphore");
+    PFN_vkWaitSemaphores waitValues=(PFN_vkWaitSemaphores)proc(d,"vkWaitSemaphores");
+    if(!readValue)readValue=(PFN_vkGetSemaphoreCounterValue)proc(d,"vkGetSemaphoreCounterValueKHR");
+    if(!signalValue)signalValue=(PFN_vkSignalSemaphore)proc(d,"vkSignalSemaphoreKHR");
+    if(!waitValues)waitValues=(PFN_vkWaitSemaphores)proc(d,"vkWaitSemaphoresKHR");
+    if(!create||!destroy)return 19;
+    VkSemaphoreTypeCreateInfo type={.sType=VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,.semaphoreType=VK_SEMAPHORE_TYPE_TIMELINE};
+    VkSemaphoreCreateInfo info={.sType=VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,.pNext=&type};
+    VkSemaphore sem=VK_NULL_HANDLE;
+    VkResult result=create(d,&info,NULL,&sem);
+    fprintf(stderr,"DDGR timeline creation returned %d\n",result);
+    if(result!=VK_SUCCESS)return 20;
+    int stage=21;
+    uint64_t value=1,one=1,two=2;
+    VkSemaphoreSignalInfo signal={.sType=VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO,.semaphore=sem,.value=one};
+    VkTimelineSemaphoreSubmitInfo points={.sType=VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
+        .waitSemaphoreValueCount=1,.pWaitSemaphoreValues=&one,.signalSemaphoreValueCount=1,.pSignalSemaphoreValues=&two};
+    VkPipelineStageFlags mask=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkSubmitInfo batch={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.pNext=&points,.waitSemaphoreCount=1,
+        .pWaitSemaphores=&sem,.pWaitDstStageMask=&mask,.signalSemaphoreCount=1,.pSignalSemaphores=&sem};
+    VkSemaphoreWaitInfo wait={.sType=VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,.semaphoreCount=1,.pSemaphores=&sem,.pValues=&two};
+    if(readValue&&signalValue&&waitValues&&!readValue(d,sem,&value)&&value==0&&
+       waitValues(d,&wait,0)==VK_TIMEOUT&&!signalValue(d,&signal)&&!submit(q,1,&batch,VK_NULL_HANDLE)&&
+       !waitValues(d,&wait,1000000000)&&!readValue(d,sem,&value)&&value==2)stage=0;
+    destroy(d,sem,NULL);
+    fprintf(stderr,"DDGR timeline 0 -> 1 -> 2: %s (%d)\n",stage?"failed":"passed",stage);
+    return stage;
+}
 // Pura 70 Pro+ 7.0.0.130 SP6, RsVulkanInterface base extension list.
 // The helper must exercise the renderer's request, including promotions.
 static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhysicalDevice gpu){
@@ -39,8 +73,8 @@ static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhys
     const char* names[]={"VK_KHR_external_semaphore_fd","VK_KHR_sampler_ycbcr_conversion",
         "VK_KHR_maintenance1","VK_KHR_maintenance2","VK_KHR_maintenance3",
         "VK_KHR_get_memory_requirements2","VK_KHR_bind_memory2",
-        "VK_OHOS_native_buffer","VK_OHOS_external_memory"};
-    fprintf(stderr,"Renderer profile: Pura 70 SP6, 9 device extensions\n");
+        "VK_OHOS_native_buffer","VK_OHOS_external_memory","VK_KHR_timeline_semaphore"};
+    fprintf(stderr,"Renderer profile: Pura 70 SP6, 9 base extensions + timeline\n");
     float priority=1;
     VkDeviceQueueCreateInfo queue={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,NULL,0,0,1,&priority};
     VkDeviceCreateInfo info={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.queueCreateInfoCount=1,
@@ -55,6 +89,7 @@ static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhys
     VkPhysicalDeviceTimelineSemaphoreFeatures timeline={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES,.pNext=&indexing};
     VkPhysicalDeviceFeatures2 features={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,.pNext=&timeline};
     query(gpu,&features);
+    if(!timeline.timelineSemaphore)return 19;
     info.pNext=&features;
     VkDevice d=NULL;
     VkResult r=create(gpu,&info,NULL,&d);
@@ -90,6 +125,7 @@ static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhys
         if(!native)stage=13;
         else if(found!=count)stage=14;
         else if(!queue2)stage=15;
+        if(!stage)stage=check_timeline(deviceProc,d,q,submit);
     }
     if(!stage){
         PFN_vkGetPhysicalDeviceMemoryProperties memory=(PFN_vkGetPhysicalDeviceMemoryProperties)get(instance,"vkGetPhysicalDeviceMemoryProperties");

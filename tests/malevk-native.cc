@@ -96,6 +96,7 @@ int main(){
     VkDevice d=VkDevice(&guestDevice);
     testSemaphore(d);
     VkQueue q=VkQueue(&guestDevice.context.queue);
+    testTimeline(d,q);
     VkSurfaceCreateInfoOHOS sci{VK_STRUCTURE_TYPE_SURFACE_CREATE_INFO_OHOS};
     sci.window=(OHNativeWindow*)target;
     VkSurfaceKHR s;

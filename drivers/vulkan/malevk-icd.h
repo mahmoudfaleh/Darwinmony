@@ -105,7 +105,6 @@ static size_t featureBytes(VkStructureType type){
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES:
         return offsetof(VkPhysicalDeviceDescriptorIndexingFeatures,runtimeDescriptorArray)
              + sizeof(VkBool32)-sizeof(VkBaseInStructure);
-    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES:
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES:
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES:
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_FEATURES:
@@ -116,11 +115,15 @@ static size_t featureBytes(VkStructureType type){
 static void features2(VkPhysicalDevice d,VkPhysicalDeviceFeatures2* p){
     features(d,&p->features);
     for(auto q=(VkBaseOutStructure*)p->pNext;q;q=q->pNext)
-        if(auto n=featureBytes(q->sType))memset((u8*)q+sizeof(*q),0,n);
+        if(q->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES)
+            ((VkPhysicalDeviceTimelineSemaphoreFeatures*)q)->timelineSemaphore=VK_TRUE;
+        else if(auto n=featureBytes(q->sType))memset((u8*)q+sizeof(*q),0,n);
 }
 static void properties2(VkPhysicalDevice d,VkPhysicalDeviceProperties2* p){
     properties(d,&p->properties);
     for(auto q=(VkBaseOutStructure*)p->pNext;q;q=q->pNext){
+        if(q->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_PROPERTIES)
+            ((VkPhysicalDeviceTimelineSemaphoreProperties*)q)->maxTimelineSemaphoreValueDifference=UINT64_MAX;
         if(q->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES){
             auto props=(VkPhysicalDeviceMaintenance3Properties*)q;
             props->maxPerSetDescriptors=2;
@@ -169,6 +172,7 @@ static VkResult VKAPI_CALL createDevice(VkPhysicalDevice handle,const VkDeviceCr
         // HarmonyOS 7 inserts a private hint between synchronization2 and YCbCr.
         // It is not a request for an advertised Vulkan feature.
         if(u32(p->sType)==0x7fffffda)continue;
+        if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES)continue;
         if(auto n=featureBytes(p->sType)){
             if(!memcmp((const u8*)p+sizeof(*p),&none,n))continue;
         }

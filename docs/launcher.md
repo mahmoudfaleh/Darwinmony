@@ -135,3 +135,27 @@ abort request in each renderer process. It passes the signal through.
 Missing frame pointers or a signal sent by another process may prevent
 a trace. Check the latest run in Logs → Runtime for
 `render_service SIGABRT requested` and `render_service abort frame`.
+
+## V18 DDGR timeline semaphores
+
+The V17 boot recorded four identical aborts. In Pura 70 Pro+ 7.0.0.130 SP6
+the saved return offset `libddgr.z.so+5cf568` follows the fatal branch
+taken on a failed timeline semaphore creation. The request has initial
+value zero. Replaying it on the V17 driver returned
+`VK_ERROR_FEATURE_NOT_PRESENT`. The V18 loader test replays the creation,
+checks a zero-timeout wait, signals value 1 from the CPU, submits a queue
+wait for 1 and signal of 2, then verifies the final counter.
+
+The guest driver implements core and KHR timeline entry points with
+64-bit counters. Since submissions complete synchronously, the queue
+publishes signals after successful host completion. A queue dependency
+that remains unsatisfied for ten seconds returns device lost. This
+does not provide asynchronous scheduling for waits that need a future
+submission from the blocked thread. SYNC_FD import and export remain
+limited to binary semaphores.
+
+Look for `DDGR timeline creation returned 0` and
+`DDGR timeline 0 -> 1 -> 2: passed (0)` in the GPU driver log.
+Stages 19, 20 and 21 indicate a missing feature or creation entry point,
+creation failure and a failed counter or synchronization check respectively.
+A successful probe alone does not establish a full firmware boot.
