@@ -2,13 +2,21 @@ package moe.n4tsu.ash
 
 import android.os.ParcelFileDescriptor
 import droidmony.Term
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import java.io.IOException
 
 /** A shell in HarmonyOS on a terminal line of its own (native/pty.cc). It lives as long as the page's process or until it is closed; the page can be left and entered again. */
-class Session(command: List<String>, environment: Map<String, String>, cols: Int, rows: Int, private val changed: () -> Unit) {
+class Session(command: List<String>, environment: Map<String, String>, cols: Int, rows: Int) {
     val term = Term(cols, rows) { write(it) }
     private val pid = IntArray(1); private val file: ParcelFileDescriptor; private val out: java.io.FileOutputStream
     @Volatile var alive = true; private set
+
+    // A page can rejoin the session. Each redraw reads the whole terminal, so only the latest notice matters.
+    private val updates = MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val changes = updates.asSharedFlow()
+    private fun changed() { updates.tryEmit(Unit) }
 
     init {
         val fd = open(command.toTypedArray(), environment.map { "${it.key}=${it.value}" }.toTypedArray(), cols, rows, pid); if (fd < 0) throw IOException("pty: error ${-fd}")

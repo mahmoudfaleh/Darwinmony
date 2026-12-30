@@ -19,10 +19,14 @@
     <string name="needs_12_or_newer">%1$s（需要：12或更高版本）</string>
     <string name="kernel">内核</string>
     <string name="needs_4_19_or_newer">%1$s（需要：4.19或更高版本）</string>
+    <string name="needs_6_gb_or_more">%1$s（需要：6 GB或更高）</string>
     <string name="free_space">可用空间</string>
     <string name="needs">%1$s（需要：至少%2$s）</string>
     <string name="only_adreno_and_mali_are_supported">只有Adreno（Snapdragon）以及Mali-G310、G610、G710及更新的Mali、Immortalis GPU才能显示HarmonyOS的画面。</string>
     <string name="linux_4_19_or_newer">需要4.19或更高版本的内核。</string>
+    <string name="not_enough_memory">内存不足</string>
+    <string name="memory_too_low">至少需要6 GB内存。内存低于此容量的设备在启动HarmonyOS时会被Android强制结束。</string>
+    <string name="memory_tight">6 GB内存运行HarmonyOS较吃紧，负载较高时可能会被Android结束。建议使用8 GB或更高。</string>
     <string name="creating_a_container_takes_make">创建容器需要%1$s可用空间。请先释放空间。</string>
     <string name="lift_the_battery_limit">解除电池限制</string>
     <string name="android_stops_apps_to_save">Android会为了省电而停止应用。如果有限制，关闭屏幕或使用其他应用时，HarmonyOS也会停止。</string>
@@ -227,6 +231,25 @@
     <string name="the_container_could_not_be">容器更新失败</string>
     <string name="harmonyos_was_not_started_its">HarmonyOS没有启动。应用和数据仍完整保留。\n\n点按“重试”，将重新开始更新。</string>
     <string name="making_containers">创建容器</string>
+
+    <string name="download_and_save_package">下载并保存安装包</string>
+    <string name="local_firmware_packages">本地固件安装包</string>
+    <string name="local_firmware_packages_note">管理已缓存的固件包与未完成的续传文件</string>
+    <string name="firmware_cache_folder_note">保存在 %1$s，卸载重装后仍可保留</string>
+    <string name="keep_firmware_zip">保留固件安装包</string>
+    <string name="keep_firmware_zip_note">中断后支持字节级断点续传，并可供日后新建容器直接复用</string>
+    <string name="add_firmware_folder">添加扫描文件夹</string>
+    <string name="add_firmware_folder_note">授权读取已有文件夹（如 Download/Droidmony）</string>
+    <string name="no_local_firmware">暂无已保存的固件包</string>
+    <string name="no_local_firmware_note">可在下载时开启“保留固件安装包”，或添加包含 update_full_base.zip 的文件夹。</string>
+    <string name="saved_firmware_list">已保存的安装包</string>
+    <string name="incomplete_downloads">未完成的下载（可续传）</string>
+    <string name="resume_progress_line">已下载 %1$s / %2$s</string>
+    <string name="discard_partial_download">清除未完成的下载</string>
+    <string name="cached_firmware_found">已找到本地缓存 %1$s，将直接解包无需重新下载。</string>
+    <string name="resume_available_notice">已下载 %1$s / %2$s，将从中断处继续下载。</string>
+    <string name="using_cached_package">使用本机缓存</string>
+    <string name="switch_to_stream_install">改用流式安装（可节省 %1$s）</string>
 
     <!-- ==== Page of a container ==== -->
 
@@ -484,6 +507,10 @@
     <string name="widest">最大</string>
     <string name="full_screen">全屏</string>
     <string name="also_beside_the_camera">摄像头开孔周围也用于显示</string>
+    <string name="camera_cutout">屏幕挖孔</string>
+    <string name="cutout_auto">跟随手机</string>
+    <string name="cutout_center">居中挖孔</string>
+    <string name="cutout_none">无</string>
     <string name="glass">玻璃效果</string>
     <string name="full">完整</string>
     <string name="less">适中</string>
@@ -556,6 +583,8 @@
     <string name="limited_harmonyos_can_stop_with">有限制。关闭屏幕后，HarmonyOS可能会停止</string>
     <string name="limited_harmonyos_can_end_halfway">有限制。HarmonyOS可能会中途退出</string>
     <string name="name_of_the_wi_fi">Wi-Fi名称</string>
+    <string name="shizuku_not_installed">未安装</string>
+    <string name="shizuku_not_running">未运行</string>
     <string name="all_in_androids_settings">在Android设置中查看</string>
     <string name="about_droidmony">关于Droidmony</string>
     <string name="runs_harmonyos_own_programs_as">Droidmony将HarmonyOS原本的程序作为Android应用的普通进程运行，不使用虚拟机，也不需要在Android上获取root权限。固件属于HUAWEI，不包含在应用中。本应用并非由HUAWEI开发或认可。</string>
@@ -647,5 +676,21 @@
     <string name="that_did_not_work">恢复出厂设置失败：%1$s</string>
     <string name="deleting_recovery">正在清除…</string>
     <string name="droidmony_recovery">Droidmony 恢复模式</string>
-
+    <string name="inspecting_packages">正在检查安装包…</string>
+    <string name="package_signed">已签名</string>
+    <string name="package_unsigned">未签名（将在本机签名）</string>
+    <string name="declared_permissions">声明的权限（%1$s）</string>
+    <string name="no_permissions_requested">未请求额外权限</string>
+    <string name="grant_acl_permissions">授予包内声明的 ACL 权限</string>
+    <string name="grant_acl_permissions_note">关闭后，本机签名时仅授予普通权限。</string>
+    <string name="too_many_entries_in_app">.app 包内模块过多</string>
+    <string name="send_from_browser">从电脑发送（局域网）</string>
+    <string name="send_from_browser_note">在同一 Wi-Fi 或热点下通过浏览器上传 .hap、.hsp 或 .app</string>
+    <string name="drop_hap_or_choose">将 .hap / .hsp / .app 拖放到此处，或点击选择文件</string>
+    <string name="open_address_in_browser">在浏览器打开（点击复制网址）</string>
+    <string name="lan_closes_in">%1$s 后自动关闭</string>
+    <string name="no_lan_address">未检测到局域网或热点 IPv4。请连接 Wi-Fi、开启热点，或使用 adb forward 访问 127.0.0.1。</string>
+    <string name="uploading_package">正在接收 %1$s…</string>
+    <string name="received_packages">已接收（%1$s）</string>
+    <string name="lan_url_copied">已复制网址到剪贴板</string>
 </resources>

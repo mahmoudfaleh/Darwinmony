@@ -22,11 +22,16 @@
     <string name="kernel">Kernel</string>
     <!-- %1$s: version of the kernel -->
     <string name="needs_4_19_or_newer">%1$s · needs 4.19 or newer</string>
+    <!-- %1$s: amount of memory, like 8 GB -->
+    <string name="needs_6_gb_or_more">%1$s · needs 6 GB or more</string>
     <string name="free_space">Free space</string>
     <!-- %1$s: free space, like 20 GB; %2$s: space that is needed -->
     <string name="needs">%1$s · needs %2$s</string>
     <string name="only_adreno_and_mali_are_supported">HarmonyOS can only draw its screen on Adreno (Snapdragon) and newer Mali or Immortalis GPUs, from Mali-G310, G610 and G710 on.</string>
     <string name="linux_4_19_or_newer">Linux 4.19 or newer is needed.</string>
+    <string name="not_enough_memory">Not enough memory</string>
+    <string name="memory_too_low">At least 6 GB of RAM is needed. On phones with less memory, Android closes Droidmony while HarmonyOS is starting.</string>
+    <string name="memory_tight">6 GB of RAM is tight for HarmonyOS, and Android may close it under load. 8 GB or more is recommended.</string>
     <!-- %1$s: a size, like 7 GB -->
     <string name="creating_a_container_takes_make">Creating a container takes %1$s. Make some space first.</string>
     <string name="lift_the_battery_limit">Lift the battery limit</string>
@@ -249,6 +254,25 @@
     <string name="the_container_could_not_be">The container could not be upgraded</string>
     <string name="harmonyos_was_not_started_its">HarmonyOS was not started. Its apps and data are still there.\n\n“Try again” starts the upgrade from the beginning.</string>
     <string name="making_containers">Making containers</string>
+
+    <string name="download_and_save_package">Download and save package</string>
+    <string name="local_firmware_packages">Local firmware packages</string>
+    <string name="local_firmware_packages_note">Manage cached update packages and incomplete downloads</string>
+    <string name="firmware_cache_folder_note">Saved in %1$s so packages survive reinstalls</string>
+    <string name="keep_firmware_zip">Keep firmware package</string>
+    <string name="keep_firmware_zip_note">Supports byte-level resume on interruption and reuse across containers</string>
+    <string name="add_firmware_folder">Add folder to scan</string>
+    <string name="add_firmware_folder_note">Grant read access to an existing folder such as Download/Droidmony</string>
+    <string name="no_local_firmware">No saved firmware packages</string>
+    <string name="no_local_firmware_note">Turn on “Keep firmware package” during download, or add a folder containing update_full_base.zip.</string>
+    <string name="saved_firmware_list">Saved packages</string>
+    <string name="incomplete_downloads">Incomplete downloads (resumable)</string>
+    <string name="resume_progress_line">%1$s of %2$s downloaded</string>
+    <string name="discard_partial_download">Discard incomplete download</string>
+    <string name="cached_firmware_found">Found cached %1$s — will unpack directly without re-downloading.</string>
+    <string name="resume_available_notice">Downloaded %1$s of %2$s — will resume from where it stopped.</string>
+    <string name="using_cached_package">Cached on phone</string>
+    <string name="switch_to_stream_install">Switch to streaming install (saves %1$s)</string>
 
     <!-- ==== Page of a container ==== -->
 
@@ -526,6 +550,10 @@
     <string name="widest">Widest</string>
     <string name="full_screen">Full screen</string>
     <string name="also_beside_the_camera">Also beside the camera</string>
+    <string name="camera_cutout">Camera cutout</string>
+    <string name="cutout_auto">Phone</string>
+    <string name="cutout_center">Center hole</string>
+    <string name="cutout_none">None</string>
     <string name="glass">Glass</string>
     <string name="full">Full</string>
     <string name="less">Less</string>
@@ -603,6 +631,9 @@
     <string name="limited_harmonyos_can_stop_with">Limited: HarmonyOS can stop with the screen off</string>
     <string name="limited_harmonyos_can_end_halfway">Limited: HarmonyOS can end halfway</string>
     <string name="name_of_the_wi_fi">Name of the Wi-Fi</string>
+    <string name="shizuku" translatable="false">Shizuku</string>
+    <string name="shizuku_not_installed">Not installed</string>
+    <string name="shizuku_not_running">Not running</string>
     <string name="all_in_androids_settings">All in Android\'s settings</string>
     <string name="about_droidmony">About Droidmony</string>
     <string name="runs_harmonyos_own_programs_as">Runs HarmonyOS\' own programs as ordinary processes of an Android app: no virtual machine, no root. The firmware is HUAWEI\'s and not part of the app. Not made or endorsed by HUAWEI.</string>
@@ -709,5 +740,21 @@
     <string name="that_did_not_work">That did not work: %1$s</string>
     <string name="deleting_recovery">Deleting…</string>
     <string name="droidmony_recovery">Droidmony recovery</string>
-
+    <string name="inspecting_packages">Checking packages…</string>
+    <string name="package_signed">Signed</string>
+    <string name="package_unsigned">Unsigned (will be signed on phone)</string>
+    <string name="declared_permissions">Declared permissions (%1$s)</string>
+    <string name="no_permissions_requested">No special permissions requested</string>
+    <string name="grant_acl_permissions">Grant declared ACL permissions</string>
+    <string name="grant_acl_permissions_note">Turn off to grant normal permissions only when Droidmony signs this package.</string>
+    <string name="too_many_entries_in_app">Too many packages inside the .app archive</string>
+    <string name="send_from_browser">Send from computer (LAN)</string>
+    <string name="send_from_browser_note">Upload .hap, .hsp or .app files from a browser on the same Wi-Fi or hotspot</string>
+    <string name="drop_hap_or_choose">Drop .hap / .hsp / .app files here, or tap to choose</string>
+    <string name="open_address_in_browser">Open in browser (tap to copy)</string>
+    <string name="lan_closes_in">Closes automatically in %1$s</string>
+    <string name="no_lan_address">No Wi-Fi or hotspot IPv4 found. Connect to Wi-Fi, enable hotspot, or use adb forward on 127.0.0.1.</string>
+    <string name="uploading_package">Receiving %1$s…</string>
+    <string name="received_packages">Received (%1$s)</string>
+    <string name="lan_url_copied">Address copied to clipboard</string>
 </resources>

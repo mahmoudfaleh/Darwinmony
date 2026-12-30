@@ -36,6 +36,7 @@ import java.io.File
                 val sizes = Panel.pcSizes(shortPx, ppi)
                 choice(R.drawable.ic_laptop_mac, t(R.string.size_of_the_desktop), listOf(sizes[0] to l.t(R.string.large_text), sizes[1] to l.t(R.string.usual), sizes[2] to l.t(R.string.wide), sizes[3] to l.t(R.string.widest)), Panel.pcChoice(shortPx, ppi, s[Settings.SIZE])) { set(Settings.SIZE, it) }
                 switch(R.drawable.ic_fullscreen, t(R.string.full_screen), t(R.string.also_beside_the_camera), s.on(Settings.FULL), set = yes(Settings.FULL)) }
+            else choice(R.drawable.ic_phone_android, t(R.string.camera_cutout), listOf("auto" to l.t(R.string.cutout_auto), "center" to l.t(R.string.cutout_center), "none" to l.t(R.string.cutout_none)), s[Settings.CUTOUT]) { set(Settings.CUTOUT, it) }
             choice(R.drawable.ic_layers, t(R.string.glass), listOf("0" to l.t(R.string.full), "1" to l.t(R.string.less), "2" to l.t(R.string.least), "firmware" to l.t(R.string.as_the_model)), s[Settings.GLASS]) { set(Settings.GLASS, it) }
             if (android.os.Build.VERSION.SDK_INT >= 34) switch(R.drawable.ic_contrast, "HDR", t(R.string.bright_parts_of_photos_and), s.on(Settings.HDR), set = yes(Settings.HDR))
             switch(R.drawable.ic_visibility, t(R.string.keep_the_screen_on), null, s.on(Settings.AWAKE), set = yes(Settings.AWAKE)) }

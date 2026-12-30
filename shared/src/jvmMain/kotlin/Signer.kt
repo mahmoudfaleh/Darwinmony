@@ -12,6 +12,7 @@ import java.io.*
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.FileChannel
 import java.security.*
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.PKCS8EncodedKeySpec
@@ -42,18 +43,22 @@ object Signer {
     /** Parses public X.509 certificates (PEM or DER). */
     fun parseCerts(bytes: ByteArray): List<java.security.cert.X509Certificate> = java.security.cert.CertificateFactory.getInstance("X.509").generateCertificates(bytes.inputStream()).filterIsInstance<java.security.cert.X509Certificate>()
     /** Ensures public root CA certificates are present in `trusted_root_ca.json` without overwriting existing entries. */
+    private fun atomicReplace(from: File, to: File) {
+        try { java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE) }
+        catch (_: java.nio.file.AtomicMoveNotSupportedException) { java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+    }
     fun trustRoots(dir: File, blobs: List<ByteArray>): Boolean {
         val a = File(dir, "trusted_root_ca.json"); if (!a.isFile || blobs.isEmpty()) return false
         @Suppress("UNCHECKED_CAST") val roots = LinkedHashMap(Json.parse(a.readText()) as Map<String, Any?>); var added = false
         for (b in blobs) for (cert in parseCerts(b)) { val k = dn(cert); if (k.isNotEmpty() && !roots.containsKey(k)) { roots[k] = pem(cert.encoded); added = true } }
-        if (added) { val n = File(a.path + ".new"); n.writeText(Json.write(roots)); n.setReadable(true, false); if (!n.renameTo(a)) throw IOException("$a") }
+        if (added) { val n = File(a.path + ".new"); try { n.writeText(Json.write(roots)); n.setReadable(true, false); atomicReplace(n, a) } finally { n.delete() } }
         return added
     }
 
     /** Whether the publishers a container trusts (`dir`: its system/etc/security) include the key. */
     fun trusted(dir: File, k: Keys) = lists(dir, k) == null
     /** Adds it. True if that is new: HarmonyOS reads the lists when it starts, so this belongs before that. Everything that was there stays. */
-    fun trust(dir: File, k: Keys): Boolean { for ((f, v) in lists(dir, k) ?: return false) { val n = File(f.path + ".new"); n.writeText(Json.write(v)); n.setReadable(true, false); if (!n.renameTo(f)) throw IOException("$f") }; return true }
+    fun trust(dir: File, k: Keys): Boolean { for ((f, v) in lists(dir, k) ?: return false) { val n = File(f.path + ".new"); try { n.writeText(Json.write(v)); n.setReadable(true, false); atomicReplace(n, f) } finally { n.delete() } }; return true }
     private fun lists(dir: File, k: Keys): List<Pair<File, Map<String, Any?>>>? {
         val a = File(dir, "trusted_root_ca.json"); val b = File(dir, "trusted_apps_sources.json"); if (!a.isFile || !b.isFile) return emptyList()
         @Suppress("UNCHECKED_CAST") val roots = LinkedHashMap(Json.parse(a.readText()) as Map<String, Any?>); @Suppress("UNCHECKED_CAST") val all = LinkedHashMap(Json.parse(b.readText()) as Map<String, Any?>)
@@ -63,34 +68,56 @@ object Signer {
     }
 
     // ---- packages ----
+    private interface Bytes { val size: Long; fun read(at: Long, n: Int): ByteArray }
+    private class RafBytes(private val f: RandomAccessFile) : Bytes {
+        override val size = f.length()
+        override fun read(at: Long, n: Int): ByteArray { if (at < 0 || n < 0 || at > size - n) throw IOException("a damaged zip"); val b = ByteArray(n); f.seek(at); f.readFully(b); return b }
+    }
+    private class ChannelBytes(private val c: FileChannel, private val base: Long = 0, override val size: Long = c.size() - base) : Bytes {
+        override fun read(at: Long, n: Int): ByteArray { if (at < 0 || n < 0 || at > size - n) throw IOException("a damaged zip"); val b = ByteArray(n); val buf = ByteBuffer.wrap(b); var p = base + at
+            while (buf.hasRemaining()) { val k = c.read(buf, p); if (k < 0) throw EOFException("the package is cut off"); p += k }; return b }
+    }
     private class Item(val name: ByteArray, val head: ByteArray, val at: Long, val packed: Long, val method: Int) { val text = String(name); var to = 0L
         /** Code is mapped into memory straight from the package, so it has to begin on a page. */
         val code get() = method == 0 && (text.startsWith("libs/") || text.endsWith(".so") || text.endsWith(".abc") || text.endsWith(".an") || ".so." in text) }
-    private class Zip(val f: RandomAccessFile) { val items = ArrayList<Item>(); val contents: Long
-        init { val size = f.length(); val n = minOf(size, 65557L).toInt(); val t = le(read(size - n, n)); val e = (n - 22 downTo 0).firstOrNull { t.getInt(it) == 0x06054b50 && (t.getShort(it + 20).toInt() and 0xffff) == n - 22 - it } ?: throw IOException("not a HAP (no zip)")
+    private class Zip(val b: Bytes) { val items = ArrayList<Item>(); val contents: Long
+        init { val size = b.size; if (size < 22) throw IOException("not a HAP (no zip)"); val n = minOf(size, 65557L).toInt(); val t = le(read(size - n, n)); val e = (n - 22 downTo 0).firstOrNull { t.getInt(it) == 0x06054b50 && (t.getShort(it + 20).toInt() and 0xffff) == n - 22 - it } ?: throw IOException("not a HAP (no zip)")
             val count = t.getShort(e + 10).toInt() and 0xffff; val len = t.getInt(e + 12).toLong() and 0xffffffff; contents = t.getInt(e + 16).toLong() and 0xffffffff; if (count == 0xffff || contents + len != size - n + e || len > 1 shl 26) throw IOException("a damaged zip, or a kind not known here"); val d = le(read(contents, len.toInt())); var p = 0
             repeat(count) { if (p + 46 > len || d.getInt(p) != 0x02014b50) throw IOException("a damaged zip"); fun u(o: Int) = d.getShort(p + o).toInt() and 0xffff
                 val nl = u(28); val next = p + 46 + nl + u(30) + u(32); if (next > len) throw IOException("a damaged zip"); val packed = d.getInt(p + 20).toLong() and 0xffffffff; val local = d.getInt(p + 42).toLong() and 0xffffffff; if (u(8) and 1 != 0) throw IOException("the HAP is encrypted"); if (local + 30 > contents) throw IOException("a damaged zip")
                 val h = le(read(local, 30)); if (h.getInt(0) != 0x04034b50) throw IOException("a damaged zip"); val at = local + 30 + (h.getShort(26).toInt() and 0xffff) + (h.getShort(28).toInt() and 0xffff); if (at + packed > contents) throw IOException("a damaged zip"); items += Item(d.array().copyOfRange(p + 46, p + 46 + nl), d.array().copyOfRange(p, p + 46), at, packed, u(10)); p = next } }
-        fun read(at: Long, n: Int): ByteArray { if (at < 0 || n < 0) throw IOException("a damaged zip"); val b = ByteArray(n); f.seek(at); f.readFully(b); return b }
+        fun read(at: Long, n: Int): ByteArray = b.read(at, n)
         /** An item's contents, unpacked. */
-        fun stream(i: Item, to: (ByteArray, Int) -> Unit) { val b = ByteArray(1 shl 16); var left = i.packed; f.seek(i.at); val u = if (i.method == 0) null else if (i.method == 8) java.util.zip.Inflater(true) else throw IOException("${i.text}: packed in a way not known here"); val o = ByteArray(1 shl 16)
-            try { while (left > 0) { val n = minOf(b.size.toLong(), left).toInt(); f.readFully(b, 0, n); left -= n; if (u == null) to(b, n) else { u.setInput(b, 0, n); while (true) { val k = u.inflate(o); if (k > 0) to(o, k) else break } } } } catch (e: java.util.zip.DataFormatException) { throw IOException("${i.text}: damaged") } finally { u?.end() } }
-        fun text(name: String): String? { val i = items.firstOrNull { it.text == name } ?: return null; if (i.packed > 1 shl 24) throw IOException(name); val b = read(i.at, i.packed.toInt()); return String(if (i.method == 0) b else java.util.zip.InflaterInputStream(b.inputStream(), java.util.zip.Inflater(true)).readBytes()) } }
+        fun stream(i: Item, to: (ByteArray, Int) -> Unit) { var pos = i.at; var left = i.packed; val u = if (i.method == 0) null else if (i.method == 8) java.util.zip.Inflater(true) else throw IOException("${i.text}: packed in a way not known here"); val o = ByteArray(1 shl 16)
+            try { while (left > 0) { val n = minOf(1L shl 16, left).toInt(); val chunk = b.read(pos, n); pos += n; left -= n; if (u == null) to(chunk, n) else { u.setInput(chunk, 0, n); while (true) { val k = u.inflate(o); if (k > 0) to(o, k) else break } } } } catch (e: java.util.zip.DataFormatException) { throw IOException("${i.text}: damaged") } finally { u?.end() } }
+        fun text(name: String): String? { val i = items.firstOrNull { it.text == name } ?: return null; if (i.packed > 1 shl 24) throw IOException(name); val out = ByteArrayOutputStream()
+            stream(i) { chunk, n -> if (out.size() + n > 1 shl 24) throw IOException(name); out.write(chunk, 0, n) }; return String(out.toByteArray()) } }
     private fun le(b: ByteArray) = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
     private val magic = "<hap sign block>".toByteArray(); private val older = "HAP Sig Block 42".toByteArray()
+    private fun isSigned(z: Zip) = z.contents >= 32 && z.read(z.contents - 20, 16).let { it.contentEquals(magic) || it.contentEquals(older) }
 
     /** Whether somebody has signed the package (which does not say that HarmonyOS trusts them). */
-    fun signed(f: File): Boolean = RandomAccessFile(f, "r").use { r -> val z = Zip(r); if (z.contents < 32) false else z.read(z.contents - 20, 16).let { it.contentEquals(magic) || it.contentEquals(older) } }
+    fun signed(f: File): Boolean = RandomAccessFile(f, "r").use { isSigned(Zip(RafBytes(it))) }
 
     class About(val bundle: String, val permissions: List<String>)
+    class Inspection(val name: String, val bundle: String, val permissions: List<String>, val signed: Boolean)
     private fun about(z: Zip): About { val t = z.text("module.json") ?: z.text("config.json") ?: throw IOException("not a HAP (no module.json)"); val m = try { Json.parse(t) as Map<*, *> } catch (e: RuntimeException) { throw IOException("module.json cannot be read") }; val name = (m["app"] as? Map<*, *>)?.get("bundleName") as? String ?: throw IOException("module.json has no bundle name"); if (!Regex("[A-Za-z][A-Za-z0-9_.]{0,127}").matches(name)) throw IOException("a bad bundle name")
         val b = m["module"] as? Map<*, *>; return About(name, ((b?.get("requestPermissions") ?: b?.get("reqPermissions")) as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.get("name") as? String }?.distinct() ?: emptyList()) }
-    fun about(f: File): About = RandomAccessFile(f, "r").use { about(Zip(it)) }
+    fun about(f: File): About = RandomAccessFile(f, "r").use { about(Zip(RafBytes(it))) }
+    fun inspect(c: FileChannel, name: String = "app.hap"): Inspection { val z = Zip(ChannelBytes(c)); val a = about(z); return Inspection(name, a.bundle, a.permissions, isSigned(z)) }
+    fun inspect(f: File): Inspection = RandomAccessFile(f, "r").use { val z = Zip(RafBytes(it)); val a = about(z); Inspection(f.name, a.bundle, a.permissions, isSigned(z)) }
+    /** Inspects an .app bundle in place for STORED entries, spilling only DEFLATED modules with size bounds. */
+    fun inspectApp(c: FileChannel, scratch: File): List<Inspection> {
+        val outer = Zip(ChannelBytes(c)); val list = outer.items.filter { !it.text.endsWith("/") && (it.text.endsWith(".hap", true) || it.text.endsWith(".hsp", true)) }
+        if (list.isEmpty()) throw IOException("no HAP inside"); if (list.size > 200) throw IOException("too many packages in .app")
+        return list.map { i -> val nm = i.text.substringAfterLast('/')
+            if (i.method == 0) { val z = Zip(ChannelBytes(c, i.at, i.packed)); val a = about(z); Inspection(nm, a.bundle, a.permissions, isSigned(z)) }
+            else { scratch.mkdirs(); val tmp = File.createTempFile("inspect-", ".hap", scratch); try { var w = 0L; tmp.outputStream().use { o -> outer.stream(i) { b, n -> w += n; if (w > 4L shl 30) throw IOException("$nm: too large"); o.write(b, 0, n) } }; inspect(tmp).let { Inspection(nm, it.bundle, it.permissions, it.signed) } } finally { tmp.delete() } } }
+    }
 
-    /** What the package may do, as the publisher would state it: an ordinary app, with the permissions its packages ask for. */
-    private fun profile(k: Keys, a: About): ByteArray = Json.write(linkedMapOf("version-name" to "2.0.0", "version-code" to Num("2"), "app-distribution-type" to "os_integration", "uuid" to UUID.nameUUIDFromBytes(a.bundle.toByteArray()).toString(), "validity" to linkedMapOf("not-before" to Num("1577836800"), "not-after" to Num("2524608000")), "type" to "release",
-        "bundle-info" to linkedMapOf("developer-id" to "Droidmony", "distribution-certificate" to pem(k.leaf), "bundle-name" to a.bundle, "apl" to "normal", "app-feature" to "hos_normal_app", "app-identifier" to number(k, a)), "acls" to linkedMapOf("allowed-acls" to a.permissions), "permissions" to linkedMapOf("restricted-permissions" to emptyList<String>()), "issuer" to "droidmony")).toByteArray()
+    /** What the package may do, as the publisher would state it: an ordinary app, with the permissions its packages ask for (or `acls` if restricted). */
+    private fun profile(k: Keys, a: About, acls: Collection<String>? = null): ByteArray = Json.write(linkedMapOf("version-name" to "2.0.0", "version-code" to Num("2"), "app-distribution-type" to "os_integration", "uuid" to UUID.nameUUIDFromBytes(a.bundle.toByteArray()).toString(), "validity" to linkedMapOf("not-before" to Num("1577836800"), "not-after" to Num("2524608000")), "type" to "release",
+        "bundle-info" to linkedMapOf("developer-id" to "Droidmony", "distribution-certificate" to pem(k.leaf), "bundle-name" to a.bundle, "apl" to "normal", "app-feature" to "hos_normal_app", "app-identifier" to number(k, a)), "acls" to linkedMapOf("allowed-acls" to (acls?.distinct() ?: a.permissions)), "permissions" to linkedMapOf("restricted-permissions" to emptyList<String>()), "issuer" to "droidmony")).toByteArray()
 
     private fun number(k: Keys, a: About) = BigInteger(1, hash(k.leaf, a.bundle.toByteArray())).toString().take(18)
 
@@ -122,7 +149,7 @@ object Signer {
             position(head + gap); put(tree); putInt(0x1e3831ab); put(1); put(1); put(12); position(start + 64); put(whole); put(native) } }
 
     /** Writes `from` anew as `to`: code first and on pages, an earlier signature left out, Droidmony's put on. `permissions` are those of all packages of the app together. */
-    fun hap(from: File, to: File, k: Keys, permissions: Collection<String> = emptyList(), progress: (Float) -> Unit = {}): About = RandomAccessFile(from, "r").use { r -> val z = Zip(r); val own = about(z); val a = About(own.bundle, (own.permissions + permissions).distinct()); to.delete(); RandomAccessFile(to, "rw").use { o ->
+    fun hap(from: File, to: File, k: Keys, permissions: Collection<String> = emptyList(), acls: Collection<String>? = null, progress: (Float) -> Unit = {}): About = RandomAccessFile(from, "r").use { r -> val z = Zip(RafBytes(r)); val own = about(z); val a = About(own.bundle, (own.permissions + permissions).distinct()); to.delete(); RandomAccessFile(to, "rw").use { o ->
         val order = z.items.sortedBy { if (it.code) 0 else if (it.method == 0) 1 else 2 }; var at = 0L; var first = true; var run = 0L; val total = order.sumOf { it.packed }.coerceAtLeast(1); val buf = ByteArray(1 shl 18)
         for (i in order) { val page = i.code || first; if (!i.code) first = false; val step = if (page || i.method == 0 && i.packed >= 1 shl 20 && i.text.startsWith("resources/resfile/")) 4096 else if (i.method == 0) 4 else 1; val pad = ((step - (at + 30 + i.name.size) % step) % step).toInt(); i.to = at; val c = le(i.head); c.putShort(8, (c.getShort(8).toInt() and 8.inv()).toShort()); c.putShort(30, 0); c.putShort(32, 0); c.putInt(42, at.toInt())
             val h = le(ByteArray(30 + i.name.size + pad)); h.putInt(0x04034b50); h.put(i.head, 6, 22); h.putShort(i.name.size.toShort()); h.putShort(pad.toShort()); h.put(i.name); o.write(h.array()); at += h.capacity(); if (page && !i.code && i.to > 0) run = at; r.seek(i.at); var left = i.packed; while (left > 0) { val n = r.read(buf, 0, minOf(buf.size.toLong(), left).toInt()); if (n < 0) throw EOFException("$from"); o.write(buf, 0, n); left -= n; at += n; progress(at.toFloat() / total * .7f) }; if (at > 0xf0000000L) throw IOException("the HAP is too large") }
@@ -131,7 +158,7 @@ object Signer {
         if (first) run = at; if (run % 4096 != 0L) throw IOException("the HAP has nothing but code")
         val mb = ByteArray(1 shl 20); val seal = Seal(); o.seek(0); var left = run; while (left > 0) { val n = minOf(mb.size.toLong(), left).toInt(); o.readFully(mb, 0, n); seal.write(mb, 0, n); left -= n }
         val libraries = order.filter { (it.text.startsWith("libs/") || it.text.endsWith(".an")) && !it.text.endsWith("/") }.map { i -> val x = Seal(); z.stream(i) { b, n -> x.write(b, 0, n) }; i.text to x }
-        val profile = pkcs7(k, profile(k, a)); val property = code(k, number(k, a), at + 48, seal, libraries).let { packed(12 + it.size) { putInt(0x30000001); putInt(it.size); putInt((at + 48).toInt()); put(it) } }
+        val profile = pkcs7(k, profile(k, a, acls)); val property = code(k, number(k, a), at + 48, seal, libraries).let { packed(12 + it.size) { putInt(0x30000001); putInt(it.size); putInt((at + 48).toInt()); put(it) } }
         fun le32(vararg v: Int) = le(ByteArray(v.size * 4)).apply { v.forEach { putInt(it) } }.array()
         // the sums: of each piece of 1 MB of the contents, the table and its end (as if the signature were not there), then of all of them with what is signed beside them
         val sums = ByteArrayOutputStream(); var pieces = 0; val m = MessageDigest.getInstance("SHA-256")

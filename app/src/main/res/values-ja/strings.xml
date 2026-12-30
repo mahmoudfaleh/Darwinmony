@@ -19,10 +19,14 @@
     <string name="needs_12_or_newer">%1$s（必要: 12以上）</string>
     <string name="kernel">カーネル</string>
     <string name="needs_4_19_or_newer">%1$s（必要: 4.19以上）</string>
+    <string name="needs_6_gb_or_more">%1$s（必要: 6 GB以上）</string>
     <string name="free_space">空き容量</string>
     <string name="needs">%1$s（必要: %2$s以上）</string>
     <string name="only_adreno_and_mali_are_supported">HarmonyOSの画面を表示できるのは、Adreno（Snapdragon）と、Mali-G310・G610・G710以降のMali・ImmortalisのGPUだけです。</string>
     <string name="linux_4_19_or_newer">カーネル4.19以上が必要です。</string>
+    <string name="not_enough_memory">メモリが足りません</string>
+    <string name="memory_too_low">6 GB以上のメモリが必要です。それ未満の端末では、HarmonyOSの起動中にAndroidがDroidmonyを終了してしまいます。</string>
+    <string name="memory_tight">6 GBのメモリではHarmonyOSの動作に余裕が少なく、負荷が高いとAndroidに終了されることがあります。8 GB以上をおすすめします。</string>
     <string name="creating_a_container_takes_make">コンテナの作成には%1$sの空きが必要です。先に空きを増やしてください。</string>
     <string name="lift_the_battery_limit">電池の制限を外す</string>
     <string name="android_stops_apps_to_save">Androidは節電のためにアプリを止めます。制限があると、画面を消したときや別のアプリを使っているときに、HarmonyOSも止まります。</string>
@@ -227,6 +231,25 @@
     <string name="the_container_could_not_be">コンテナを更新できませんでした</string>
     <string name="harmonyos_was_not_started_its">HarmonyOSの起動を中止しました。アプリとデータはそのまま残っています。\n\n「もう一度試す」を押すと、更新を最初からやり直します。</string>
     <string name="making_containers">コンテナの作成</string>
+
+    <string name="download_and_save_package">パッケージをダウンロードして保存</string>
+    <string name="local_firmware_packages">ローカルファームウェアパッケージ</string>
+    <string name="local_firmware_packages_note">保存済みパッケージと中断したダウンロードを管理</string>
+    <string name="firmware_cache_folder_note">%1$s に保存されるため、再インストール後も残ります</string>
+    <string name="keep_firmware_zip">ファームウェアパッケージを保存</string>
+    <string name="keep_firmware_zip_note">中断時のバイト単位レジュームと別コンテナでの再利用に対応します</string>
+    <string name="add_firmware_folder">スキャンするフォルダを追加</string>
+    <string name="add_firmware_folder_note">Download/Droidmony などの既存フォルダへの読み取りアクセスを許可</string>
+    <string name="no_local_firmware">保存済みのファームウェアパッケージはありません</string>
+    <string name="no_local_firmware_note">ダウンロード時に「ファームウェアパッケージを保存」をオンにするか、update_full_base.zip を含むフォルダを追加してください。</string>
+    <string name="saved_firmware_list">保存済みのパッケージ</string>
+    <string name="incomplete_downloads">未完了のダウンロード（再開可能）</string>
+    <string name="resume_progress_line">%1$s / %2$s ダウンロード済み</string>
+    <string name="discard_partial_download">未完了のダウンロードを削除</string>
+    <string name="cached_firmware_found">保存済みの %1$s が見つかりました。再ダウンロードせず直接展開します。</string>
+    <string name="resume_available_notice">%1$s / %2$s ダウンロード済みです。続きから再開します。</string>
+    <string name="using_cached_package">端末のキャッシュを使用</string>
+    <string name="switch_to_stream_install">ストリーミング展開に切り替え（%1$s 節約）</string>
 
     <!-- ==== Page of a container ==== -->
 
@@ -484,6 +507,10 @@
     <string name="widest">最も広く</string>
     <string name="full_screen">フルスクリーン</string>
     <string name="also_beside_the_camera">カメラ穴の部分も使います</string>
+    <string name="camera_cutout">カメラ穴</string>
+    <string name="cutout_auto">端末標準</string>
+    <string name="cutout_center">中央カメラ穴</string>
+    <string name="cutout_none">なし</string>
     <string name="glass">ガラス表現</string>
     <string name="full">完全版</string>
     <string name="less">控えめ</string>
@@ -554,6 +581,8 @@
     <string name="limited_harmonyos_can_stop_with">制限あり。画面を消すとHarmonyOSが止まることがあります</string>
     <string name="limited_harmonyos_can_end_halfway">制限あり。HarmonyOSが途中で終了することがあります</string>
     <string name="name_of_the_wi_fi">Wi-Fiの名前</string>
+    <string name="shizuku_not_installed">未インストール</string>
+    <string name="shizuku_not_running">未起動</string>
     <string name="all_in_androids_settings">Androidの設定で見る</string>
     <string name="about_droidmony">Droidmonyについて</string>
     <string name="runs_harmonyos_own_programs_as">HarmonyOS本来のプログラムを、Androidアプリの普通のプロセスとして動かします。仮想マシンもAndroidのroot化も使いません。ファームウェアはHUAWEIのもので、アプリには含まれません。HUAWEIが作成・承認したアプリではありません。</string>
@@ -648,4 +677,21 @@
 
     <string name="pip_short">PiP</string>
     <string name="picture_in_picture">ピクチャ・イン・ピクチャ</string>
+    <string name="inspecting_packages">パッケージを確認しています…</string>
+    <string name="package_signed">署名済み</string>
+    <string name="package_unsigned">未署名（端末で署名します）</string>
+    <string name="declared_permissions">要求されている権限（%1$s）</string>
+    <string name="no_permissions_requested">特別な権限は要求されていません</string>
+    <string name="grant_acl_permissions">宣言されたACL権限を付与</string>
+    <string name="grant_acl_permissions_note">オフにすると、Droidmonyで署名するとき通常権限のみ付与します。</string>
+    <string name="too_many_entries_in_app">.appアーカイブ内のパッケージが多すぎます</string>
+    <string name="send_from_browser">パソコンから送る（LAN）</string>
+    <string name="send_from_browser_note">同じWi-Fiまたはテザリング上のブラウザから .hap / .hsp / .app をアップロード</string>
+    <string name="drop_hap_or_choose">.hap / .hsp / .app をここにドロップするか、タップして選択</string>
+    <string name="open_address_in_browser">ブラウザで開く（タップでコピー）</string>
+    <string name="lan_closes_in">%1$s 後に自動で閉じます</string>
+    <string name="no_lan_address">Wi-FiまたはテザリングのIPv4が見つかりません。Wi-Fiに接続するかテザリングを有効にするか、adb forwardで127.0.0.1を使用してください。</string>
+    <string name="uploading_package">%1$s を受信しています…</string>
+    <string name="received_packages">受信済み（%1$s）</string>
+    <string name="lan_url_copied">アドレスをコピーしました</string>
 </resources>

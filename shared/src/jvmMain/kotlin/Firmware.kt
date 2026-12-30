@@ -13,13 +13,14 @@ import java.util.zip.Inflater
 class Offer(val id: String, val name: String, val version: String, val kind: String, val model: String, val url: String, val size: Long)
 
 /** Where a package comes from: a file, or a server. Both can be read from any place. */
-interface Source { val size: Long; fun open(at: Long): InputStream }
+interface Source : Closeable { val size: Long; fun open(at: Long): InputStream; override fun close() {} }
 
-class FileSource(private val channel: FileChannel) : Source {
+class FileSource(private val channel: FileChannel, private val closer: Closeable? = null) : Source {
     override val size = channel.size()
     override fun open(at: Long) = object : InputStream() { var p = at
         override fun read(): Int { val b = ByteArray(1); return if (read(b, 0, 1) < 0) -1 else b[0].toInt() and 255 }
         override fun read(b: ByteArray, o: Int, n: Int): Int { if (n == 0) return 0; val k = channel.read(ByteBuffer.wrap(b, o, n), p); if (k > 0) p += k; return k } }
+    override fun close() { try { channel.close() } finally { closer?.close() } }
 }
 
 /**
@@ -28,6 +29,7 @@ class FileSource(private val channel: FileChannel) : Source {
  */
 class NetSource(address: String, private val stop: () -> Boolean = { false }, private val waiting: (Boolean) -> Unit = {}, private val patience: Long = 300_000, private val lines: Int = LINES, private val dial: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) : Source {
     private val url = URL(clean(address)); @Volatile private var tag = ""
+    val etag: String get() = tag
     override val size: Long
     init { val c = connect(0, 0); try { val r = c.getHeaderField("Content-Range") ?: throw IOException("the server does not send parts of a file"); size = r.substringAfterLast('/').toLongOrNull() ?: throw IOException(r); tag = c.getHeaderField("ETag") ?: "" } finally { c.disconnect() } }
     private fun connect(from: Long, to: Long): HttpURLConnection { val c = dial(url); c.connectTimeout = 15000; c.readTimeout = 20000; c.instanceFollowRedirects = false; c.setRequestProperty("Range", "bytes=$from-$to"); c.setRequestProperty("Accept-Encoding", "identity")
@@ -70,17 +72,137 @@ class NetSource(address: String, private val stop: () -> Boolean = { false }, pr
 
 /** What a package says about itself, and where its big file lies. */
 class Pack(val model: String, val code: String, val at: Long, val packed: Long, val size: Long) {
-    /** 20700107 is 7.0.0.107 */
+    /** 20700130 is 7.0.0.130 */
     val version get() = Regex("^\\d(\\d\\d)(\\d)(\\d)(\\d{3})$").find(code.trim())?.let { m -> m.groupValues.drop(1).joinToString(".") { it.toInt().toString() } } ?: code
     val offer get() = Firmware.offers.firstOrNull { o -> o.model.split(';').any { it.isNotEmpty() && it in model.split(';') } }
+    /** The offer that matches both model and base version (e.g. 7.0.0.130 for "7.0.0.130 SP6"). */
+    val exactOffer get() = Firmware.offers.firstOrNull { o -> o.model.split(';').any { it.isNotEmpty() && it in model.split(';') } && o.version.substringBefore(' ') == version }
+    val offerVersion get() = exactOffer?.version ?: version
 }
 
 object Firmware {
     private const val HOST = "https://update.dbankcdn.com/download/data/pub_13/HWHOTA_hota_900_9"
     val offers = listOf(
-        Offer("pura70-7.0.0.107", "Pura 70 Pro+", "7.0.0.107 SP8", "phone", "HBN-AL00;HBN-AL10;HBN-AL80", "$HOST/6e/v3/v8JuxUb2TBejup8P2vgrrQ/full/update_full_base.zip", 7050120690),
+        Offer("pura70-7.0.0.130", "Pura 70 Pro+", "7.0.0.130 SP6", "phone", "HBN-AL00;HBN-AL10;HBN-AL80", "$HOST/58/v3/i9vidU6KR1WWqSBqAhrgtw/full/update_full_base.zip", 7117321302),
         Offer("matebook-7.0.0.105", "MateBook Pro", "7.0.0.105 SP10", "pc", "HAD-W24", "$HOST/b3/v3/1T3Rl5lJSrmu4ysms3HOZw/full/update_full_base.zip", 11960779168),
     )
+    const val MIN_PACKAGE_BYTES = 512L shl 20
+    private const val CHECKPOINT_BYTES = 8L shl 20
+
+    interface DownloadSink : Closeable {
+        val channel: FileChannel
+        val uriText: String get() = ""
+        /** Opens a readable source for verification; write-only sinks (such as MediaStore) override this. */
+        fun openRead(): Source = object : Source {
+            override val size get() = channel.size()
+            override fun open(at: Long) = FileSource(channel).open(at)
+        }
+        fun commit()
+        fun abort()
+    }
+
+    class FileSink(private val part: File, private val dest: File) : DownloadSink {
+        init { part.parentFile?.mkdirs(); dest.parentFile?.mkdirs() }
+        private val raf = RandomAccessFile(part, "rw")
+        override val channel: FileChannel = raf.channel
+        override val uriText: String = part.path
+        override fun commit() {
+            close()
+            try { java.nio.file.Files.move(part.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE) }
+            catch (_: java.nio.file.AtomicMoveNotSupportedException) { java.nio.file.Files.move(part.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+        }
+        override fun abort() { close(); part.delete() }
+        override fun close() { try { raf.close() } catch (_: IOException) {} }
+    }
+
+    fun cacheName(offer: Offer?, pack: Pack?, url: String): String {
+        val known = offer?.id ?: pack?.exactOffer?.id
+        val raw = known ?: run {
+            val clean = url.trim()
+            if (clean.isNotEmpty()) {
+                val h = MessageDigest.getInstance("SHA-256").digest(clean.toByteArray()).take(4).joinToString("") { "%02x".format(it) }
+                val leaf = clean.substringBefore('?').substringAfterLast('/').removeSuffix(".zip").filter { it.isLetterOrDigit() || it in "._-" }
+                if (leaf.isNotEmpty() && !leaf.equals("update_full_base", true)) "${h}_$leaf" else h
+            } else {
+                pack?.let { "${it.model.substringBefore(';')}-${it.version}" }.orEmpty()
+            }
+        }
+        val safe = raw.filter { it.isLetterOrDigit() || it in "._-" }.ifEmpty { "firmware" }
+        return "Droidmony_${safe}_update_full_base.zip"
+    }
+
+    private fun writeMeta(metaFile: File, url: String, size: Long, etag: String, written: Long, uri: String) {
+        metaFile.parentFile?.mkdirs()
+        val s = Settings()
+        s["url"] = url; s["size"] = "$size"; s["etag"] = etag; s["written"] = "$written"
+        if (uri.isNotEmpty()) s["uri"] = uri
+        val tmp = File(metaFile.path + ".new")
+        try {
+            tmp.writeText(s.toString())
+            java.nio.file.Files.move(tmp.toPath(), metaFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally { tmp.delete() }
+    }
+
+    /** Downloads `source` into `sink` with 8 MiB fsync checkpoints in `metaFile` for byte-exact resume, then verifies `look()`. */
+    fun download(
+        source: Source,
+        sink: DownloadSink,
+        metaFile: File,
+        url: String,
+        etag: String,
+        stop: () -> Boolean = { false },
+        progress: (Long, Long) -> Unit = { _, _ -> },
+    ): Pack {
+        val ch = sink.channel
+        val prev = if (metaFile.isFile) Settings(metaFile.readText()) else Settings()
+        val prevWritten = prev["written"].toLongOrNull() ?: 0L
+        val same = prev["url"] == url &&
+            prev["size"].toLongOrNull() == source.size &&
+            (etag.isEmpty() || prev["etag"].isEmpty() || prev["etag"] == etag)
+        var at = if (same && prevWritten > 0L) minOf(prevWritten, ch.size(), source.size) else 0L
+        if (at == 0L) ch.truncate(0L) else if (ch.size() > at) ch.truncate(at)
+        writeMeta(metaFile, url, source.size, etag, at, sink.uriText)
+
+        if (at < source.size) {
+            val buf = ByteArray(1 shl 18)
+            var sinceFlush = 0L
+            try {
+                source.open(at).use { inp ->
+                    while (at < source.size) {
+                        if (stop()) throw InterruptedIOException("stopped")
+                        val n = inp.read(buf, 0, minOf(buf.size.toLong(), source.size - at).toInt())
+                        if (n < 0) throw EOFException("the connection ended early")
+                        val bb = ByteBuffer.wrap(buf, 0, n)
+                        while (bb.hasRemaining()) at += ch.write(bb, at)
+                        sinceFlush += n
+                        progress(at, source.size)
+                        if (sinceFlush >= CHECKPOINT_BYTES) {
+                            ch.force(false)
+                            writeMeta(metaFile, url, source.size, etag, at, sink.uriText)
+                            sinceFlush = 0L
+                        }
+                    }
+                }
+            } finally {
+                try {
+                    ch.force(false)
+                    if (at in 1 until source.size) writeMeta(metaFile, url, source.size, etag, at, sink.uriText)
+                } catch (_: IOException) {}
+            }
+        }
+        ch.force(true)
+        val pack = try {
+            sink.openRead().use { look(it) }
+        } catch (e: IOException) {
+            metaFile.delete()
+            sink.abort()
+            throw e
+        }
+        sink.commit()
+        metaFile.delete()
+        return pack
+    }
+
     /** Room it takes while it is made, and afterwards: measured with the two above (GB as Android counts). */
     fun room(kind: String): Pair<Long, Long> = if (kind == "pc") 21_500_000_000 to 12_500_000_000 else 13_000_000_000 to 11_500_000_000
 
@@ -177,6 +299,8 @@ object Firmware {
                 to.copyInto(b, at); put(f, f.canExecute()) { it.write(b) }
             }
         }
+        // the loader takes every driver the folder names: those for HUAWEI's GPUs are put aside, whatever number they have. One of a former run is in `aside` already
+        val icd = "vendor/etc/vulkan/icd.d"; if (sure && now.any { it.startsWith("$icd/") }) for (n in listOf(File(root, icd), File(aside, icd)).flatMap { it.list()?.toList() ?: emptyList() }.toSortedSet()) { val p = "$icd/$n"; if (!n.endsWith(".json") || p in now || way(p)?.path?.startsWith(root.path + "/") != true) continue; now += p; save(now + was); away(p, false) }
         for (p in was - now) { val o = File(aside, p); val f = way(p) ?: continue; if (there(o)) java.nio.file.Files.move(o.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) else if (there(File(root, p)) && f.path.startsWith(root.path + "/")) f.delete() }
 
         /** Changes a file of the firmware, from its own text. */
@@ -185,8 +309,9 @@ object Firmware {
         val (l, s) = library(File(aside, musl).readBytes(), numbers["entry"]!!.trim().removePrefix("0x").toLong(16), Regex("X\\((\\d+)\\)").findAll(numbers["calls"]!!).map { it.groupValues[1].toInt() }.toSet()); put(File(root, "$musl.stubs"), false) { it.write(s) }; put(File(root, musl), true) { it.write(l) }
         amend("vendor/etc/audio/audio_policy_config.xml") { sound(String(it)).toByteArray() }
         amend("system/etc/init/resource_schedule_service.cfg") { bare(String(it)).toByteArray() }
-        // the numbers of the driver hosts: in the firmware's file, which one of ours covers; a container without its original has them in the list made then
-        if (kind == "pc") { val theirs = File(aside, "chip_prod/etc/init/hdf_devhost.cfg").let { if (it.isFile) it.readText() else before }; val f = way(hosts); if (theirs != null && f != null && f.isFile) { val b = hosts(theirs, f.readText()).toByteArray(); put(f, false) { it.write(b) } } }
+        // the numbers of the driver hosts: a computer has them in the firmware's file that one of ours covers (a container without its original in the list made then), a phone in the folder adjust() has put aside
+        val pc = kind == "pc"; val own = File(if (pc) aside else root, "chip_prod/etc/init${if (pc) "" else ".hw"}/hdf_devhost.cfg"); val theirs = if (own.isFile) drivers(own.readText()) { File(root, if (pc) it else it.replaceFirst("/etc/init/", "/etc/init.hw/")) } else if (pc) before else null
+        if (theirs != null) way(hosts)?.takeIf { it.isFile }?.let { f -> val b = hosts(theirs, f.readText(), pc).toByteArray(); put(f, false) { it.write(b) } }
         save(now)
     }
 
@@ -232,27 +357,63 @@ object Firmware {
     @Suppress("UNCHECKED_CAST") fun bare(s: String): String { val d = try { Json.parse(s) as Map<String, Any?> } catch (e: Exception) { return s }; val all = d["services"] as? List<Map<String, Any?>> ?: return s
         val left = all.filterNot { x -> (x["path"] as? List<*>)?.let { it.size == 1 && (it[0] as? String)?.endsWith("/hdf_devhost") == true } == true }; return if (left.size == all.size) s else Json.write(LinkedHashMap(d).also { it["services"] = left }) }
 
-    /** The driver hosts have other numbers in every firmware. */
-    @Suppress("UNCHECKED_CAST") fun hosts(theirs: String, ours: String): String { val fw = ((Json.parse(theirs) as Map<String, Any?>)["services"] as List<Map<String, Any?>>).associateBy { it["name"] as String }; val d = LinkedHashMap(Json.parse(ours) as Map<String, Any?>)
-        d["services"] = (d["services"] as List<Map<String, Any?>>).mapNotNull { s -> val f = fw[s["name"]]; if ((s["name"] == "vibrator_host" || s["name"] == "sensor_host") && f == null) null else if (f != null && (s["path"] as List<String>)[0].endsWith("/hdf_devhost")) LinkedHashMap(s).also { it["path"] = f["path"] } else s } + listOfNotNull(fw["usb_host"]); return Json.write(d) }
+    /** The firmware's list of driver hosts. Newer firmware has a file for each of them, and the list only names these files. null: it cannot be read, and the numbers stay as they are. */
+    @Suppress("UNCHECKED_CAST") fun drivers(list: String, file: (String) -> File): String? = try { val d = Json.parse(list) as Map<String, Any?>; fun of(x: Map<String, Any?>) = x["services"] as? List<Any?> ?: emptyList()
+        Json.write(mapOf("services" to of(d) + (d["import"] as? List<String> ?: emptyList()).flatMap { p -> file(p).takeIf { ".." !in p && it.isFile }?.let { of(Json.parse(it.readText()) as Map<String, Any?>) } ?: emptyList() })) } catch (e: IllegalArgumentException) { null }
 
-    /** The computer's keyboard app is told that it runs on a tablet, so that it shows a keyboard on the screen. false: the app has another form than the one known here, and stays as it is. */
-    fun keyboard(hap: File): Boolean { RandomAccessFile(hap, "rw").use { f -> val n = f.length(); val tl = minOf(n, 66000L).toInt(); val tail = ByteArray(tl); f.seek(n - tl); f.readFully(tail); val t = le(tail); val e = (tl - 22 downTo 0).firstOrNull { t.getInt(it) == 0x06054b50 } ?: return false; val size = t.getInt(e + 12); val start = t.getInt(e + 16).toLong(); if (size !in 0..(1 shl 24) || start < 0) return false; f.seek(start); val cd = ByteArray(size); f.readFully(cd); val c = le(cd); var p = 0
-        while (p + 46 <= size && c.getInt(p) == 0x02014b50) { val nl = c.getShort(p + 28).toInt(); if (String(cd, p + 46, nl) == "ets/modules.abc") break; p += 46 + nl + c.getShort(p + 30) + c.getShort(p + 32) }; if (p + 46 > size || c.getInt(p) != 0x02014b50 || c.getShort(p + 10).toInt() != 0) return false
-        val at = c.getInt(p + 42).toLong(); val len = c.getInt(p + 24); f.seek(at); val h = ByteArray(30); f.readFully(h); val body = at + 30 + le(h).getShort(26) + le(h).getShort(28); val b = ByteArray(len); f.seek(body); f.readFully(b); val s = String(b, Charsets.ISO_8859_1); if (!s.startsWith("PANDA")) return false; val dot = RegexOption.DOT_MATCHES_ALL
-        val m = Regex("\\x3e..\\x7c\\x04\\x3e(..)\\x7c\\x09\\x3e..\\x7c\\x03", dot).findAll(s).toList().singleOrNull() ?: return false; val q = Regex("\\x60(.)\\x42.(..)(\\x2d.\\1)\\x8b\\x00\\x12", dot).findAll(s.substring(m.range.first, minOf(len, m.range.first + 1000))).toList().singleOrNull() ?: return false
-        val o = m.range.first + q.groups[3]!!.range.first; b[o] = 0x3e; m.groupValues[1].forEachIndexed { i, x -> b[o + 1 + i] = x.code.toByte() }; val a = java.util.zip.Adler32(); a.update(b, 12, len - 12); le(b).putInt(8, a.value.toInt()); val crc = java.util.zip.CRC32(); crc.update(b); val k = le(ByteArray(4)).putInt(crc.value.toInt()).array()
-        f.seek(body + 8); f.write(b, 8, 4); f.seek(body + o); f.write(b, o, 3); f.seek(at + 14); f.write(k); f.seek(start + p + 16); f.write(k) }; return true }
+    /**
+     * The driver hosts have other numbers in every firmware. One the firmware does not have is left out: its number is another host's there, and it would pass for that one.
+     * Only program, number and name are taken over; behind them there can be a priority, which an app's process must not set. `usb`: the firmware's USB host is needed too.
+     */
+    @Suppress("UNCHECKED_CAST") fun hosts(theirs: String, ours: String, usb: Boolean = true): String { val fw = ((Json.parse(theirs) as Map<String, Any?>)["services"] as List<Map<String, Any?>>).associateBy { it["name"] as String }; if (fw.isEmpty()) return ours; val d = LinkedHashMap(Json.parse(ours) as Map<String, Any?>); val was = d["services"] as List<Map<String, Any?>>
+        val now = was.mapNotNull { s -> if (!(s["path"] as List<String>)[0].endsWith("/hdf_devhost")) s else fw[s["name"]]?.let { f -> LinkedHashMap(s).also { it["path"] = (f["path"] as List<String>).take(5) } } } + listOfNotNull(if (usb) fw["usb_host"] else null)
+        if (now == was) return ours; d["services"] = now; return Json.write(d) }
+
+    /**
+     * Droidmony 0.1 and 0.2 changed one instruction in the computer's keyboard app, which should show a keyboard on the screen. HarmonyOS then refused the app for its signature and did not install it.
+     * Gives the app the firmware's bytes back; HarmonyOS installs at its next start what it could not install before. One of the three bytes (the instruction's slot) has to be found by trying: the sum in the app's own signature tells which it was.
+     * false: it is changed, but not in a way that is known here. Nothing is written then.
+     */
+    fun keyboard(hap: File): Boolean { RandomAccessFile(hap, "rw").use { f -> val n = f.length(); if (n < 100) return true
+        fun read(at: Long, k: Int): ByteArray { val b = ByteArray(k); f.seek(at); f.readFully(b); return b }
+        val tl = minOf(n, 66000L).toInt(); val tail = le(read(n - tl, tl)); val e = (tl - 22 downTo 0).firstOrNull { tail.getInt(it) == 0x06054b50 } ?: return true; val table = tail.getInt(e + 16).toLong(); val size = tail.getInt(e + 12); if (size !in 0..(1 shl 24) || table < 32 || table + size > n) return true
+        val cd = read(table, size); val c = le(cd); var p = 0; while (p + 46 <= size && c.getInt(p) == 0x02014b50) { val nl = c.getShort(p + 28).toInt(); if (String(cd, p + 46, nl) == "ets/modules.abc") break; p += 46 + nl + c.getShort(p + 30) + c.getShort(p + 32) }; if (p + 46 > size || c.getInt(p) != 0x02014b50 || c.getShort(p + 10).toInt() != 0) return true
+        val at = c.getInt(p + 42).toLong(); val len = c.getInt(p + 24); val h = le(read(at, 30)); val body = at + 30 + h.getShort(26) + h.getShort(28); val b = read(body, len); val s = String(b, Charsets.ISO_8859_1); if (!s.startsWith("PANDA")) return true
+        // the names "phone", "tablet" and "2in1" are set one after the other; behind that the app asks for the kind of device. Droidmony wrote "tablet" over the call
+        val dot = RegexOption.DOT_MATCHES_ALL; val m = Regex("\\x3e..\\x7c\\x04\\x3e(..)\\x7c\\x09\\x3e..\\x7c\\x03", dot).findAll(s).toList().singleOrNull() ?: return true
+        val q = Regex("\\x60(.)\\x42.(..)(\\x3e" + Regex.escape(m.groupValues[1]) + ")\\x8b\\x00\\x12", dot).findAll(s.substring(m.range.first, minOf(len, m.range.first + 1000))).toList().singleOrNull() ?: return true; val o = m.range.first + q.groups[3]!!.range.first
+        // the signature lies before the table: its parts, and last their number and size
+        val foot = le(read(table - 32, 32)); val block = table - foot.getLong(4); val parts = foot.getInt(0); if (parts !in 1..16 || block < 0 || foot.getLong(4) !in 32L..(1L shl 26)) return false; val sig = read(block, (table - block).toInt()); val g = le(sig)
+        val beside = ArrayList<ByteArray>(); var want: ByteArray? = null
+        for (i in 0 until parts) { val k = g.getInt(i * 12 + 4); val from = g.getInt(i * 12 + 8); if (k < 0 || from < 0 || from + k > sig.size) return false; val x = sig.copyOfRange(from, from + k)
+            if (g.getInt(i * 12) != 0x20000000) beside += x else want = Regex("\\x02\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x28\\x00\\x00\\x00..\\x00\\x00\\x20\\x00\\x00\\x00(.{32})", dot).find(String(x, Charsets.ISO_8859_1))?.let { it.groupValues[1].toByteArray(Charsets.ISO_8859_1) } }
+        if (want == null) return false; val sha = MessageDigest.getInstance("SHA-256"); fun four(v: Int) = le(ByteArray(4)).putInt(v).array()
+        // the sums of all pieces of 1 MB; those with a changed place are kept, to be summed up again for every try
+        val places = longArrayOf(at + 14, body + 8, body + o, table + p + 16); val end = tail.array().copyOfRange(e, tl); le(end).putInt(16, block.toInt()); class Piece(val at: Long, val bytes: ByteArray); val sums = ArrayList<ByteArray>(); val kept = HashMap<Int, Piece>()
+        fun sum(x: ByteArray): ByteArray { sha.update(0xa5.toByte()); sha.update(four(x.size)); return sha.digest(x) }
+        for ((from, to) in listOf(0L to block, table to table + size)) { var x = from; while (x < to) { val k = minOf(1L shl 20, to - x).toInt(); val y = read(x, k); if (places.any { it + 4 > x && it < x + k }) kept[sums.size] = Piece(x, y); sums += sum(y); x += k } }; sums += sum(end)
+        for (slot in 0..255) { b[o] = 0x2d; b[o + 1] = slot.toByte(); b[o + 2] = q.groupValues[1][0].code.toByte(); val a = java.util.zip.Adler32(); a.update(b, 12, len - 12); le(b).putInt(8, a.value.toInt()); val crc = java.util.zip.CRC32(); crc.update(b); val k = four(crc.value.toInt())
+            val put = listOf(places[0] to k, places[3] to k, places[1] to b.copyOfRange(8, 12), places[2] to b.copyOfRange(o, o + 3))
+            for ((i, x) in kept) { for ((w, y) in put) for (j in y.indices) { val z = w + j - x.at; if (z >= 0 && z < x.bytes.size) x.bytes[z.toInt()] = y[j] }; sums[i] = sum(x.bytes) }
+            sha.update(0x5a); sha.update(four(sums.size)); sums.forEach { sha.update(it) }; beside.forEach { sha.update(it) }; if (!sha.digest().contentEquals(want)) continue
+            for ((w, y) in put) { f.seek(w); f.write(y) }; return true } /* the instruction last: broken off before, it is found again */ }; return false }
 
     /** "pc" for the HarmonyOS of a computer, by its own words. */
     fun kind(root: File): String { for (d in listOf("sys_prod/etc/param", "system/etc/param", "vendor/etc/param", "chip_prod/etc/param")) for (f in File(root, d).listFiles()?.filter { it.name.endsWith(".para") }?.sorted() ?: continue) for (l in f.readLines()) if (l.substringBefore('=').trim() == "const.product.devicetype") l.substringAfter('=').trim().trim('"').let { if (it == "2in1") return "pc"; if (it == "phone") return "phone" }; return "phone" }
 
+    /**
+     * What Huawei's kernel tells about the sound chip, below /proc/device-tree/audio_hw_config: the phone's short name and the chip's, both taken from the names of the firmware's own files. The part that finishes the
+     * sound of a film (record_post_edit) finds its settings by the first and does not start without the second. Empty for a firmware without that part: other programs would look for more behind the names.
+     */
+    fun sound(root: File): Map<String, String> { val etc = File(root, "chip_prod/etc/audio"); if (!File(root, "vendor/lib64/librecord_post_edit.z.so").exists()) return emptyMap()
+        val name = File(etc, "algorithm").list()?.mapNotNull { Regex("algorithm_([A-Za-z0-9]+)_normal\\.xml").matchEntire(it)?.groupValues?.get(1) }?.minOrNull() ?: return emptyMap()
+        val chip = etc.listFiles()?.filter { File(it, "mixer_paths_$name.xml").exists() }?.minOfOrNull { it.name } ?: return emptyMap(); return mapOf("product_name" to "$name\u0000", "codec_name" to "$chip\u0000") }
+
     /** Everything after the images are laid out below dir/root, once: `mine` opens msh's archive (build.sh), which also has the numbers of the runtime. */
-    fun adjust(dir: File, kind: String, mine: () -> InputStream): List<String> { val said = ArrayList<String>(); val root = File(dir, "root")
+    fun adjust(dir: File, kind: String, mine: () -> InputStream) { val root = File(dir, "root")
         for ((n, t) in listOf("bin" to "system/bin", "lib" to "system/lib", "etc" to "system/etc", "usr" to "system/usr", "init" to "system/bin/init", "chipset" to "vendor")) link(File(root, n), t)
         // the drivers' services of the real machine stay aside; init reads msh's own list
         for (d in listOf("vendor/etc/init") + if (kind == "pc") emptyList() else listOf("chip_prod/etc/init")) { val f = File(root, d); val to = File(root, "$d.hw"); if (f.isDirectory && !to.exists() && !f.renameTo(to)) throw IOException(d); if (d.startsWith("vendor")) f.mkdirs() }
         overlay(dir, kind, null, true, mine = mine)
-        if (kind == "pc") File(root, "system/app/CeliaKeyboard/CeliaKeyboard.hap").let { if (it.isFile && !keyboard(it)) said += "keyboard" }
-        for (d in listOf("data", "dev", "log", "mnt", "storage", "config", "tmp", "updater", "eng_system", "eng_chipset", "module_update")) File(root, d).mkdirs(); return said }
+        for (d in listOf("data", "dev", "log", "mnt", "storage", "config", "tmp", "updater", "eng_system", "eng_chipset", "module_update")) File(root, d).mkdirs() }
 }

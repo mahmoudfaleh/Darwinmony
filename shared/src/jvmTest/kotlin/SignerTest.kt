@@ -36,4 +36,34 @@ class SignerTest {
             assertEquals("keep", m["C=A"])
             assertTrue(m.containsKey("C=ZZ, O=msh, OU=Droidmony, CN=Droidmony Sideload Root"))
         } finally { d.deleteRecursively() } }
+
+    @Test fun inspectAndAcls() { val d = File(System.getProperty("java.io.tmpdir"), "inspect-test-" + System.nanoTime()); d.mkdirs()
+        try { val k = Signer.keys(File(d, "keys")); val unsigned = File(d, "u.hap"); made(unsigned)
+            java.nio.channels.FileChannel.open(unsigned.toPath()).use { ch ->
+                val i = Signer.inspect(ch, "u.hap"); assertEquals("dev.msh.test", i.bundle); assertFalse(i.signed); assertEquals(listOf("ohos.permission.INTERNET"), i.permissions) }
+            val fullAcl = File(d, "full.hap"); Signer.hap(unsigned, fullAcl, k, listOf("ohos.permission.CAMERA"))
+            val emptyAcl = File(d, "noacl.hap"); Signer.hap(unsigned, emptyAcl, k, listOf("ohos.permission.CAMERA"), acls = emptyList())
+            java.nio.channels.FileChannel.open(emptyAcl.toPath()).use { ch ->
+                val i = Signer.inspect(ch, "noacl.hap"); assertTrue(i.signed); assertEquals("dev.msh.test", i.bundle) }
+            val fullBytes = String(fullAcl.readBytes(), Charsets.ISO_8859_1).filter { !it.isWhitespace() }
+            val emptyBytes = String(emptyAcl.readBytes(), Charsets.ISO_8859_1).filter { !it.isWhitespace() }
+            assertTrue("\"allowed-acls\":[\"ohos.permission.INTERNET\",\"ohos.permission.CAMERA\"]" in fullBytes)
+            assertTrue("\"allowed-acls\":[]" in emptyBytes)
+            assertEquals(contents(unsigned), contents(emptyAcl))
+
+            // .app with one STORED unsigned .hap and one DEFLATED signed .hsp
+            val appFile = File(d, "bundle.app"); val uBytes = unsigned.readBytes(); val sBytes = emptyAcl.readBytes()
+            ZipOutputStream(appFile.outputStream()).use { z ->
+                val stored = ZipEntry("entry-unsigned.hap").apply { method = ZipEntry.STORED; size = uBytes.size.toLong(); crc = CRC32().apply { update(uBytes) }.value }
+                z.putNextEntry(stored); z.write(uBytes); z.closeEntry()
+                val deflated = ZipEntry("sub/feature-signed.hsp").apply { method = ZipEntry.DEFLATED }
+                z.putNextEntry(deflated); z.write(sBytes); z.closeEntry()
+            }
+            val scratch = File(d, "scratch")
+            val mods = java.nio.channels.FileChannel.open(appFile.toPath()).use { Signer.inspectApp(it, scratch) }
+            assertEquals(2, mods.size)
+            assertEquals("entry-unsigned.hap", mods[0].name); assertFalse(mods[0].signed); assertEquals("dev.msh.test", mods[0].bundle)
+            assertEquals("feature-signed.hsp", mods[1].name); assertTrue(mods[1].signed); assertEquals("dev.msh.test", mods[1].bundle)
+            assertTrue(scratch.listFiles().orEmpty().isEmpty())
+        } finally { d.deleteRecursively() } }
 }

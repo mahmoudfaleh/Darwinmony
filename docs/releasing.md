@@ -2,7 +2,7 @@
 
 **A release**
 
-1. Raise `versionName` and `versionCode` in `app/build.gradle.kts`, and write what is new into `docs/notes/VERSION.md`, in all three languages.
+1. Raise `versionName` in `app/build.gradle.kts` (`versionCode` follows the commit count automatically), and write what is new into `docs/notes/VERSION.md`, in all three languages.
 2. If containers are built differently, look whether `Upgrade.kt` has its step, and try the upgrade of an old container.
 3. Make a draft of the release on GitHub (Releases › Draft a new release, tag `v0.1.0`, **Save draft**) with the text for its page: the English and the Chinese part, then the contributors and thanks. Do not publish it by hand, or it has no APK.
 4. Get it onto `main`, wait for the build, then `git tag v0.1.0 && sh tools/release.sh v0.1.0 && git push origin v0.1.0`.

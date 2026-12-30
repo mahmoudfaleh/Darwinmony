@@ -37,10 +37,12 @@ fun askWifi(h: Home?) = h?.ask(Manifest.permission.ACCESS_FINE_LOCATION, Manifes
 /** Droidmony's own setup, before the first container: what the phone is, the two limits that would stop HarmonyOS, and what it may use. `first`: nobody has been through it yet. */
 @Composable fun SetupPage(first: Boolean, close: () -> Unit, create: (() -> Unit)?) {
     val c = LocalContext.current; val l = LocalLive.current; val home = androidx.activity.compose.LocalActivity.current as? Home; val v = rememberLeave()
+    val ramGb = remember { Limits.memoryGb(c) }; val ramOk = ramGb == 0 || ramGb >= Meter.MIN_RAM_GB; val ramGood = ramGb == 0 || ramGb >= Meter.GOOD_RAM_GB
     val steps = listOf("hello", "phone", "battery", "processes", "allow", "swipe", "done"); var step by rememberSaveable { mutableIntStateOf(0) }; var tried by rememberSaveable { mutableStateOf(false) }; val at = steps[step]; var way by remember { mutableStateOf(Store.app(c)[Settings.MENU]) }; val practice = rememberPractice(at == "swipe", way) { tried = true }; val on = { if (step < steps.lastIndex) step++ }; BackHandler(step > 0) { step-- }
     val todo = at == "battery" && !v.battery || at == "processes" && !v.processes || at == "swipe" && !tried
     Box(Modifier.fillMaxSize()) { Steps(step - 1, steps.size - 1, if (first) null else close, if (step > 0) ({ step-- }) else null, if (todo) on else null, { h -> when {
         at == "hello" -> Onward(t(R.string.begin), h) { on() }
+        at == "phone" -> Onward(if (ramOk) t(R.string.next) else t(R.string.not_enough_memory), h, enabled = ramOk) { on() }
         at == "battery" && todo -> Onward(t(R.string.lift_the_limit), h, R.drawable.ic_battery_full) { Limits.openBattery(c) }
         at == "processes" && todo -> ProcessButton(v, h)
         at == "swipe" -> Onward(t(R.string.next), h, enabled = tried) { on() }
@@ -50,9 +52,17 @@ fun askWifi(h: Home?) = h?.ask(Manifest.permission.ACCESS_FINE_LOCATION, Manifes
             Logo(176.dp)
             Text(t(R.string.welcome_to_droidmony), style = MaterialTheme.typography.headlineLargeEmphasized, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
         "phone" -> { val room = Firmware.room("phone").first; val much = l.free == 0L || l.free > room; Question(R.drawable.ic_phone_android, t(R.string.requirements), t(R.string.what_it_takes_to_run)) {
-            Group { line(R.drawable.ic_memory, l.t(R.string.chip), l.t(R.string.needs_adreno_or_mali, listOf(Build.SOC_MANUFACTURER.replace("QTI", "Qualcomm"), Build.SOC_MODEL).filter { it != Build.UNKNOWN }.joinToString(" ").ifEmpty { "—" })) { State(Limits.gpu) }; line(R.drawable.ic_settings, "Android", l.t(R.string.needs_12_or_newer, Build.VERSION.RELEASE)) { State(true) }; line(R.drawable.ic_terminal, l.t(R.string.kernel), l.t(R.string.needs_4_19_or_newer, Limits.kernel.substringBefore('-'))) { State(Limits.kernelGood) }; line(R.drawable.ic_storage, l.t(R.string.free_space), l.t(R.string.needs, Meter.size(l.free), Meter.size(room))) { State(much) } }
+            Group {
+                line(R.drawable.ic_memory, l.t(R.string.chip), l.t(R.string.needs_adreno_or_mali, listOf(Build.SOC_MANUFACTURER.replace("QTI", "Qualcomm"), Build.SOC_MODEL).filter { it != Build.UNKNOWN }.joinToString(" ").ifEmpty { "—" })) { State(Limits.gpu) }
+                line(R.drawable.ic_settings, "Android", l.t(R.string.needs_12_or_newer, Build.VERSION.RELEASE)) { State(true) }
+                line(R.drawable.ic_terminal, l.t(R.string.kernel), l.t(R.string.needs_4_19_or_newer, Limits.kernel.substringBefore('-'))) { State(Limits.kernelGood) }
+                line(R.drawable.ic_memory, l.t(R.string.memory), l.t(R.string.needs_6_gb_or_more, if (ramGb > 0) "$ramGb GB" else "—")) { if (ramGood) State(true) else if (ramOk) Sign(R.drawable.ic_warning, null, tint = MaterialTheme.colorScheme.tertiary) else State(false) }
+                line(R.drawable.ic_storage, l.t(R.string.free_space), l.t(R.string.needs, Meter.size(l.free), Meter.size(room))) { State(much) }
+            }
             if (!Limits.gpu) Notice(R.drawable.ic_error, t(R.string.only_adreno_and_mali_are_supported), true)
             if (!Limits.kernelGood) Notice(R.drawable.ic_error, t(R.string.linux_4_19_or_newer), true)
+            if (!ramOk) Notice(R.drawable.ic_error, t(R.string.memory_too_low), true)
+            else if (!ramGood) Notice(R.drawable.ic_warning, t(R.string.memory_tight), false)
             if (!much) Notice(R.drawable.ic_warning, t(R.string.creating_a_container_takes_make, Meter.size(room)), true) } }
         "battery" -> Question(R.drawable.ic_battery_full, t(R.string.lift_the_battery_limit), t(R.string.android_stops_apps_to_save)) {
             Standing(v.battery, t(R.string.no_limit), t(R.string.limited), if (v.battery) t(R.string.android_leaves_droidmony_running) else t(R.string.tap_lift_the_limit_and))

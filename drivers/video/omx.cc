@@ -95,6 +95,7 @@ static u32 c_set(Comp*c,u32 i,const void*v){ auto*u=(const u32*)v; if(!ours(c)||
   case 0x6fa00002: LOG(4,"port %{public}u uses buffer type %{public}u",u[2],u[3]); return u[3]==(u[2]?4u:2u)?OK:BadParam;
   case 0x6fa00004: { u32 f=u[3]?u[3]:u[4]; LOG(4,"port %{public}u: %{public}u %{public}u",u[2],u[3],u[4]); if(u[2]==1){ if((f!=12||PHONE)&&f!=24&&f!=25&&f!=35&&f!=36)return BadParam; c->port[1].color=f; } return OK; }
   case 0x6fa0000a: return OK;
+  case 0x6fa00028: if(!c->k->enc)break; LOG(4,"B pictures wished (%{public}u): made without",u[2]); return OK; // HarmonyOS asks for B pictures when the model's list says its encoder has them, and gives the film up when it hears no. A stream without them is right for every player
   case 0x6fa00010: return OK; }                                            // low latency: the stream itself says how many pictures have to wait, nothing else is held back
   LOG(4,"set %{public}x size %{public}u: not supported",i,u[0]); if(c->k->enc){ u32 n=u[0]/4; if(n>10)n=10; char t[128]; int o=0; for(u32 j=2;j<n;j++)o+=snprintf(t+o,sizeof t-(size_t)o,"%x ",u[j]); if(o)LOG(4,"  %{public}s",t); } return BadIndex; }
 static u32 c_ext(Comp*,const char*n,u32*){ LOG(4,"extension %{public}s",n); return BadIndex; }

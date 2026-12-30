@@ -312,6 +312,7 @@ ld-musl-aarch64.so.1 f memchr
 ld-musl-aarch64.so.1 f memcpy
 ld-musl-aarch64.so.1 f memmove
 ld-musl-aarch64.so.1 f memset
+ld-musl-aarch64.so.1 f mkdir
 ld-musl-aarch64.so.1 f open
 ld-musl-aarch64.so.1 f pthread_mutex_destroy
 ld-musl-aarch64.so.1 f pthread_mutex_init

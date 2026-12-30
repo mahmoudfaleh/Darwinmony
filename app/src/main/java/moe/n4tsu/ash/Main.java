@@ -12,7 +12,7 @@ import java.util.*;
 /** Starts HarmonyOS' init in the runtime (libmsh.so, an ordinary program in the app's library folder) and shows its screen (libscreen.so). */
 public class Main extends Activity implements SurfaceHolder.Callback, View.OnTouchListener {
   static { System.loadLibrary("screen"); System.loadLibrary("cam"); }
-  static native int listen(long magic); static native void surface(Object surface, int w, int h, int hz, int dpi, int panelW, int panelH, int rotation); static native long frames(); static native int asleep(); static native int brightness(); static native void cameras(String look); static native void forget(); static native void lies(int degrees); static native long hold(boolean asleep); static native void shot(long held, int[] to, int w, int h); static native long pulse(); static native void unseen(boolean on); static native int vibNext(int[] out, int cap); static native void senCatalog(int[] types, float[] ranges, float[] res, float[] powers, int[] minUs, int[] maxUs, int count); static native int senNext(int[] out); static native void senEvent(int type, long ts, int acc, float v0, float v1, float v2, float v3, int count);
+  static native int listen(long magic); static native void surface(Object surface, int w, int h, int hz, int dpi, int panelW, int panelH, int rotation); static native long frames(); static native int asleep(); static native int brightness(); static native void cameras(String look); static native void forget(); static native void lies(int degrees); static native long hold(boolean asleep); static native void shot(long held, int[] to, int w, int h); static native long pulse(); static native void unseen(boolean on); static native int vibNext(int[] out, int cap); static native void senCatalog(int[] types, float[] ranges, float[] res, float[] powers, int[] minUs, int[] maxUs, int count); static native int senNext(int[] out); static native void senEvent(int type, long ts, int acc, float v0, float v1, float v2, float v3, int count); static native int wifiNext(byte[] out, int cap); static native void wifiDone(int id, int res);
   static android.content.Context appCtx;
   static int torch(int cam, float level) {
     try {
@@ -129,6 +129,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     if (want.isEmpty()) answered.countDown(); else { getPreferences(0).edit().putBoolean("asked", true).putBoolean("asked.camera", true).putBoolean("asked.mic", true).putBoolean("asked.notes", true).apply(); requestPermissions(want.toArray(new String[0]), 1); }
     vibStart();
     sensorsInit();
+    wifiStart();
     go(); }
   final java.util.concurrent.CountDownLatch answered = new java.util.concurrent.CountDownLatch(1); public void onRequestPermissionsResult(int c, String[] p, int[] r) { answered.countDown(); }
   /** The last picture, small, for the list of containers: made when HarmonyOS' screen is left, goes to sleep or is switched off, never in between. */
@@ -297,10 +298,25 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   public void onBackPressed() { key(158); }  // older Androids; the newer ones ask the callback set in onCreate
   /** HarmonyOS' own description of the screen belongs to the phone the ROM was made for: size of things (a phone is 360 units wide) and the place of the camera hole come from this one. */
   void screen() throws IOException { File f = new File(root, "sys_prod/etc/window/resources/display_manager_config.xml"), o = new File(base, "display_manager_config.xml"); if (!f.exists()) return; if (!o.exists()) java.nio.file.Files.copy(f.toPath(), o.toPath());
-    android.graphics.Rect b = getWindowManager().getMaximumWindowMetrics().getBounds(), k = null; int w = Math.min(b.width(), b.height()); DisplayCutout c = getDisplay().getCutout(); if (!pc && c != null && b.width() < b.height() && !c.getBoundingRectTop().isEmpty()) k = c.getBoundingRectTop();
+    android.view.WindowMetrics wm = getWindowManager().getMaximumWindowMetrics(); android.graphics.Rect b = wm.getBounds(); int w = Math.min(b.width(), b.height()), h = Math.max(b.width(), b.height());
+    droidmony.Cutout cutout = null;
+    if (!pc) {
+      DisplayCutout c = wm.getWindowInsets().getDisplayCutout(); if (c == null && getDisplay() != null) c = getDisplay().getCutout();
+      droidmony.Cutout top = null, path = null;
+      if (c != null) {
+        int rot = getDisplay() != null ? rotation() : 0;
+        android.graphics.Rect t = rot == 1 ? c.getBoundingRectLeft() : rot == 2 ? c.getBoundingRectBottom() : rot == 3 ? c.getBoundingRectRight() : c.getBoundingRectTop();
+        if (!t.isEmpty()) top = Panel.Companion.unrotateCutout(new droidmony.Cutout(t.left, t.top, t.width(), t.height()), w, h, rot);
+        android.graphics.Path p = c.getCutoutPath();
+        if (p != null) { android.graphics.RectF rf = new android.graphics.RectF(); p.computeBounds(rf, true);
+          int l = Math.round(rf.left), tp = Math.round(rf.top), pw = Math.round(rf.right) - l, ph = Math.round(rf.bottom) - tp;
+          if (pw > 0 && ph > 0) path = Panel.Companion.unrotateCutout(new droidmony.Cutout(l, tp, pw, ph), w, h, rot); }
+      }
+      cutout = Panel.Companion.cutout(conf.get(droidmony.Settings.CUTOUT), w, top, path);
+    }
     android.util.DisplayMetrics dm = getResources().getDisplayMetrics(); int ppi = Panel.Companion.physicalPpi(dm.xdpi, dm.ydpi, dm.densityDpi);
     String s = new String(java.nio.file.Files.readAllBytes(o.toPath())); s = s.replaceFirst("<dpi>\\d+</dpi>", "<dpi>" + (pc ? Panel.Companion.pcDpi(Math.min(width, height), ppi, conf.get("pc.size")) : Math.max(80, Math.min(640, Math.round(w * 160f / 360)))) + "</dpi>");
-    s = s.replaceFirst("<cutoutArea>[^<]*<", "<cutoutArea>" + (k == null ? "0 0 0 0" : k.left + " " + k.top + " " + k.width() + " " + k.height()) + "<"); s = s.replaceFirst("<defaultDisplayCutoutPath>[^<]*<", "<defaultDisplayCutoutPath>" + (k == null ? "" : "M" + k.left + " " + k.top + " L" + k.right + " " + k.top + " v " + k.height() + " h -" + k.width() + " Z") + "<"); java.nio.file.Files.write(f.toPath(), s.getBytes());
+    s = Panel.Companion.applyCutout(s, cutout); java.nio.file.Files.write(f.toPath(), s.getBytes());
     // the mouse: HarmonyOS makes its steps longer on a finer and on a larger screen; with this number one step is one dot
     f = new File(root, "system/etc/multimodalinput/pointer_motion_acceleration_config.json"); if (f.exists()) put(f, Store.read(f).replaceAll("\"standard_ppi\": [0-9.]+", String.format(Locale.ROOT, "\"standard_ppi\": %.4f", droidmony.Mouse.INSTANCE.standard(panelW, panelH, pc ? ppi : dm.densityDpi))));
     hibernate();
@@ -309,6 +325,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     String bs = "/sys_prod/variant/region_comm/china/resource/media/audio/animationsounds/bootSound.ogg"; int hdr = conf.on("hdr") && android.os.Build.VERSION.SDK_INT >= 34 ? 1 : 0; if (new File(root, "sys_prod/etc/param").isDirectory()) put(new File(root, "sys_prod/etc/param/msh.para"), "const.bootanimation.bootsound=15\npersist.graphic.bootsound.enabled=1\n" + (pc ? "" : "const.sys.radio.vendorlib.path=/vendor/lib64/libmsh_ril.z.so\n") + "const.graphics.rgba_1010108_supported=false\npersist.sys.graphic.hdrimage.enabled=" + hdr + "\npersist.sys.graphic.hdrvideo.enabled=" + hdr + "\n" + Store.read(Store.parameters(this, id)));
     f = new File(root, "sys_prod/etc/bootanimation/bootanimation_custom_config.json"); if (f.exists() && new File(root + bs).exists()) java.nio.file.Files.write(f.toPath(), new String(java.nio.file.Files.readAllBytes(f.toPath())).replaceAll("(\"cust.bootanimation.sounds\"\\s*:\\s*\")\"", "$1" + bs + "\"").getBytes());
     // recordings without the treatment made for the microphones of Huawei's own machines: it makes the sound of a room ten to twenty times louder
+    for (Map.Entry<String, String> e : droidmony.Firmware.INSTANCE.sound(root).entrySet()) { f = new File(root, ".fake/proc/device-tree/audio_hw_config/" + e.getKey()); f.getParentFile().mkdirs(); put(f, e.getValue()); }
     f = new File(root, "sys_prod/etc/audio/audio_effect_config.xml"); if (f.exists()) put(f, Store.read(f).replaceAll("\\s*<devicePort type=\"DEVICE_TYPE_MIC\" effectChain=\"EFFECTCHAIN_(RECORD|TRANS|VOICE_MESSAGE)\"/>", ""));
     // HarmonyOS keeps volumes of its own (music, calls, alarms...), below Android's: the volume keys change those. An earlier Droidmony started the music at full: back to the firmware's value
     f = new File(root, "sys_prod/etc/audio/audio_volume_config.xml"); if (f.exists()) { String was = Store.read(f), now = was.replaceAll("(type=\"MUSIC\" minidx=\"0\" maxidx=\"15\" defaultidx=\")15", "$1" + (pc ? 8 : 5)); if (!now.equals(was)) put(f, now); } }
@@ -339,10 +356,10 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   final android.content.BroadcastReceiver power = new android.content.BroadcastReceiver() { public void onReceive(android.content.Context c, android.content.Intent i) { battery(i); } };
   final android.content.BroadcastReceiver zones = new android.content.BroadcastReceiver() { public void onReceive(android.content.Context c, android.content.Intent i) { String z = i.getStringExtra("time-zone"); if (z != null) java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(z)); zone(); } };
   /** The interfaces HarmonyOS sees (runtime/net.cc): their folders in /sys, the cable's fixed address and the Wi-Fi network to join, from Android's connection of the moment. */
-  Net net; void cable() throws Exception { if (net == null) net = new Net(this, new File(base, "run"), new File(root, "dev/msh"), pc, conf); net.modem(); net.save(); net.known(new File(root, "data/service/el1/public/wifi/device_config.conf")); for (String i : new String[]{"lo", "eth0", "wlan0", "rmnet0"}) { boolean e = !i.equals("lo"), wl = i.equals("wlan0"), rm = i.equals("rmnet0"); File d = new File(root, "sys/class/net/" + i); new File(d, "statistics").mkdirs(); String[] v = {"address", e ? "02:6d:73:68:00:0" + (rm ? 3 : wl ? 2 : 1) : "00:00:00:00:00:00", "mtu", e ? "1500" : "65536", "carrier", "1", "operstate", e ? "up" : "unknown", "type", e ? "1" : "772", "speed", "1000", "duplex", "full", "ifindex", rm ? "4" : wl ? "3" : e ? "2" : "1", "flags", e ? "0x1003" : "0x9"}; for (int k = 0; k < v.length; k += 2) put(new File(d, v[k]), v[k + 1] + "\n"); for (String s : "rx_bytes tx_bytes rx_packets tx_packets rx_errors tx_errors rx_dropped tx_dropped".split(" ")) put(new File(d, "statistics/" + s), "0\n"); }
+  Net net; void cable() throws Exception { if (net == null) net = new Net(this, new File(base, "run"), new File(root, "dev/msh"), pc, conf); net.modem(); net.save(); net.refreshScanCacheAsync(); net.known(new File(root, "data/service/el1/public/wifi/device_config.conf")); for (String i : new String[]{"lo", "eth0", "wlan0", "rmnet0"}) { boolean e = !i.equals("lo"), wl = i.equals("wlan0"), rm = i.equals("rmnet0"); File d = new File(root, "sys/class/net/" + i); new File(d, "statistics").mkdirs(); String[] v = {"address", e ? "02:6d:73:68:00:0" + (rm ? 3 : wl ? 2 : 1) : "00:00:00:00:00:00", "mtu", e ? "1500" : "65536", "carrier", "1", "operstate", e ? "up" : "unknown", "type", e ? "1" : "772", "speed", "1000", "duplex", "full", "ifindex", rm ? "4" : wl ? "3" : e ? "2" : "1", "flags", e ? "0x1003" : "0x9"}; for (int k = 0; k < v.length; k += 2) put(new File(d, v[k]), v[k + 1] + "\n"); for (String s : "rx_bytes tx_bytes rx_packets tx_packets rx_errors tx_errors rx_dropped tx_dropped".split(" ")) put(new File(d, "statistics/" + s), "0\n"); }
     int m = net.prefix == 0 ? 0 : -1 << (32 - net.prefix); String mask = (m >>> 24) + "." + (m >> 16 & 255) + "." + (m >> 8 & 255) + "." + (m & 255); File f = new File(root, "system/etc/communication/netmanager_ext/ethernet_interfaces.json"); if (f.getParentFile().isDirectory()) put(f, "{\n \"config_ethernet_interfaces\":[ { \"iface\":\"eth0\", \"caps\":[ 11, 12, 15 ], \"ip\":\"" + net.ip.getHostAddress() + "\", \"gateway\":\"" + net.gw.getHostAddress() + "\", \"dns\":\"" + net.dns.getHostAddress() + "\", \"netmask\":\"" + mask + "\", \"route\":\"0.0.0.0\", \"routemask\":\"0.0.0.0\" } ]\n}\n");
     // the setup guide without the pages of Huawei's anti-theft lock and recovery keys, at the owner's wish: they ask Huawei's own trusted apps, which this system does not have (README, "Setup guide")
-    f = new File(root, "sys_prod/etc/oobe"); if (pc) f.mkdirs(); if (f.isDirectory()) put(new File(f, "oobe_page.json"), "[{\"key\":\"activation_lock\",\"action\":\"delete\"},{\"key\":\"activation_lock_fail\",\"action\":\"delete\"},{\"key\":\"recover_key\",\"action\":\"delete\"},{\"key\":\"recovery_key_cloud\",\"action\":\"delete\"}]\n"); }
+    f = new File(root, "sys_prod/etc/oobe"); if (f.getParentFile().isDirectory()) f.mkdirs(); if (f.isDirectory()) put(new File(f, "oobe_page.json"), "[{\"key\":\"activation_lock\",\"action\":\"delete\"},{\"key\":\"activation_lock_fail\",\"action\":\"delete\"},{\"key\":\"recover_key\",\"action\":\"delete\"},{\"key\":\"recovery_key_cloud\",\"action\":\"delete\"}]\n"); }
   /** The runtime's helper, and the number it writes when it is ready; it says in its log why it ended if it does. */
   void helper() throws Exception { File said = new File(base, "run/d.log"), at = new File(base, "run/arena"); at.delete(); helper = run(said, rt, "-d", root.getPath()); Thread.sleep(400); long m = 0;
     while (true) { boolean up = helper.isAlive(); byte[] b = new byte[8]; if (at.length() >= 8) try (RandomAccessFile a = new RandomAccessFile(at, "r")) { a.readFully(b); } m = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).getLong(); if (up && m != 0) break; if (!up) throw new IOException((Store.read(said).trim() + "\nlibmsh.so: exit " + helper.exitValue()).trim()); Thread.sleep(50); }
@@ -538,5 +555,42 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     t.setDaemon(true);
     t.start();
   }
-  protected void onDestroy() { super.onDestroy(); if (isFinishing()) { senStopAll(); if (senThread != null) { senThread.quitSafely(); senThread = null; } if (vibDev != null) try { vibDev.cancel(); } catch (RuntimeException e) { } if (monitor != null) monitor.end(); Running.end(this); synchronized (Main.class) { turn++; } if (init != null) init.destroyForcibly(); if (helper != null) helper.destroyForcibly(); left(true); android.os.Process.killProcess(android.os.Process.myPid()); } }
+  static volatile boolean wifiOn;
+  static String cstr(byte[] b, int off, int len) {
+    int end = off;
+    int limit = off + len;
+    while (end < limit && b[end] != 0) end++;
+    return new String(b, off, end - off, java.nio.charset.StandardCharsets.UTF_8);
+  }
+  /** Forwards synchronous D_WIFI commands (drivers/wifi -> native/screen.cc) to Net.handleWifiCmd on separate scan/connect executors. */
+  void wifiStart() {
+    synchronized (Main.class) { if (wifiOn) return; wifiOn = true; }
+    java.util.concurrent.ExecutorService scanExec = java.util.concurrent.Executors.newSingleThreadExecutor(r -> { Thread th = new Thread(r, "msh-wifi-scan"); th.setDaemon(true); return th; });
+    java.util.concurrent.ExecutorService connExec = java.util.concurrent.Executors.newSingleThreadExecutor(r -> { Thread th = new Thread(r, "msh-wifi-conn"); th.setDaemon(true); return th; });
+    Thread t = new Thread(() -> {
+      byte[] buf = new byte[132];
+      while (true) {
+        if (wifiNext(buf, buf.length) < 132) continue;
+        java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        int id = bb.getInt(0), op = bb.getInt(4), sec = bb.getInt(8);
+        String ssid = cstr(buf, 12, 33), bssid = cstr(buf, 45, 18), psk = cstr(buf, 63, 65);
+        java.util.concurrent.ExecutorService exec = op == 1 ? scanExec : op == 2 ? connExec : null;
+        if (exec == null) { wifiDone(id, -1); continue; }
+        exec.execute(() -> {
+          int res = -1;
+          try {
+            Net n = net;
+            res = n != null ? n.handleWifiCmd(op, sec, ssid, bssid, psk) : -1;
+          } catch (Throwable e) {
+            android.util.Log.w("msh", "wifi cmd " + op, e);
+          } finally {
+            wifiDone(id, res);
+          }
+        });
+      }
+    }, "msh-wifi-cmd");
+    t.setDaemon(true);
+    t.start();
+  }
+  protected void onDestroy() { super.onDestroy(); if (isFinishing()) { senStopAll(); if (net != null) net.close(); ShizukuBridge.unbind(); if (senThread != null) { senThread.quitSafely(); senThread = null; } if (vibDev != null) try { vibDev.cancel(); } catch (RuntimeException e) { } if (monitor != null) monitor.end(); Running.end(this); synchronized (Main.class) { turn++; } if (init != null) init.destroyForcibly(); if (helper != null) helper.destroyForcibly(); left(true); android.os.Process.killProcess(android.os.Process.myPid()); } }
 }

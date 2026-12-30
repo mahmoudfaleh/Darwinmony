@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  在Android手机上运行HarmonyOS的应用，无需root，也不使用虚拟机。
+  在 Android 手机上运行 HarmonyOS 的应用，无需 root，也不使用虚拟机。
 </p>
 
 <p align="center">
@@ -16,63 +16,63 @@
 
 ---
 
-Droidmony可以在Android手机上启动HUAWEI原版的HarmonyOS 7。程序直接在手机的CPU上运行，内核的工作由Droidmony的运行时承担。除了Pura 70 Pro+的HarmonyOS，也可以运行MateBook Pro的桌面版HarmonyOS。
+Droidmony 可以在 Android 手机上启动 HUAWEI 原版的 HarmonyOS 7。程序直接在手机的 CPU 上运行，内核的工作由 Droidmony 的运行时承担。除了 Pura 70 Pro+ 的 HarmonyOS，也可以运行 MateBook Pro 的桌面版 HarmonyOS。
 
-> **仍在开发中。** 部分功能还无法使用，显示也存在一些问题。目前支持搭载Snapdragon芯片的手机；Mali和Immortalis GPU正在试验中（[列表](docs/mali.md)）。
+> **仍在开发中。** 部分功能还无法使用，显示也存在一些问题。目前支持搭载 Snapdragon 芯片的手机；Mali 和 Immortalis GPU 正在试验中（[列表](docs/mali.md)）。
 
 ## 功能
 
-- **多个容器。** 手机版和桌面版HarmonyOS可以并存，应用和数据各自独立。
-- **GPU渲染。** 画面、玻璃效果和WebGL都由手机的GPU绘制，并支持120 Hz屏幕。
-- **声音和相机。** HarmonyOS可以使用Android的扬声器、麦克风和相机。
-- **与Android同步。** 网络、SIM卡状态、电量、屏幕亮度、时间和时区会随Android变化。
-- **安装`.hap`。** 未签名的包也可以安装，Droidmony会在手机上为它签名。
-- **编辑系统。** 可以更改型号和序列号，打开root Shell、日志以及HUAWEI原装的恢复模式。
+- **多个容器。** 手机版和桌面版 HarmonyOS 可以并存，应用和数据各自独立。
+- **GPU 渲染。** 画面、玻璃效果和 WebGL 都由手机的 GPU 绘制，并支持 120 Hz 屏幕。
+- **声音、相机与传感器。** HarmonyOS 可以使用 Android 的扬声器、麦克风、相机、手电筒、振动和运动传感器。
+- **与 Android 同步。** 网络、SIM 卡状态、电量、屏幕亮度、时间和时区会随 Android 变化。
+- **安装 `.hap`。** 未签名的包也可以安装，Droidmony 会在手机上为它签名。
+- **编辑系统。** 可以更改型号和序列号，打开 root Shell、日志以及 HUAWEI 原装的恢复模式。
 - **三指菜单。** 从屏幕顶部向下滑动，可以打开电脑布局的键盘、性能显示和电源菜单。也可以改用屏幕上的按钮打开。
 
 ## 尚未支持
 
 以下是接下来想要实现的内容，没有固定的先后顺序，也欢迎参与。
 
-- **Adreno和Mali以外的GPU。** 搭载Xclipse或PowerVR的手机，以及G57、G68、G77、G78等较旧的Mali GPU（[列表](docs/mali.md)），还无法运行HarmonyOS。
-- **从AppGallery下载应用。** 它要求提供只有HUAWEI真机才有的证书，因此无法使用。HUAWEI ID可以登录，应用可以通过Droidmony安装 `.hap` 文件。
-- **通话和短信。** 可以显示SIM卡状态，但无法在HarmonyOS中打电话或收发短信。
-- **蓝牙、NFC和定位。**
-- **运动传感器、振动和指纹识别。**
-- **USB。** HarmonyOS无法识别连接到USB接口的设备，只有键盘和鼠标可以通过Android使用。调试只能通过Wi-Fi进行，且尚未充分测试。
-- **休眠时的闹钟。** HarmonyOS无法唤醒休眠中的Android。
-- **在HarmonyOS中更新系统。** 尚未确认能否正常更新。
+- **Adreno 和 Mali 以外的 GPU。** 搭载 Xclipse 或 PowerVR 的手机，以及 G57、G68、G77、G78 等较旧的 Mali GPU（[列表](docs/mali.md)），还无法运行 HarmonyOS。
+- **从 AppGallery 下载应用。** 它要求提供只有 HUAWEI 真机才有的证书，因此无法使用（[原因说明](docs/appgallery.zh.md)）。HUAWEI ID 可以登录，应用可以通过 Droidmony 安装 `.hap` 文件。
+- **通话和短信。** 可以显示 SIM 卡状态，但无法在 HarmonyOS 中打电话或收发短信。
+- **蓝牙、NFC 和定位。**
+- **指纹识别。**
+- **USB。** HarmonyOS 无法识别连接到 USB 接口的设备，只有键盘和鼠标可以通过 Android 使用。调试只能通过 Wi-Fi 进行，且尚未充分测试。
+- **休眠时的闹钟。** HarmonyOS 无法唤醒休眠中的 Android。
+- **在 HarmonyOS 中更新系统。** 尚未确认能否正常更新。
 - **相机拍摄模式。** 人像、夜景和专业模式拍出的照片与普通拍照模式相同。
 - **HDR。** 可以开启，但仍在试验阶段。
 - **同时运行多个容器。** 可以创建多个容器，但同一时间只能运行一个。
-- **其他机型的固件。** 目前只测试过Pura 70 Pro+和MateBook Pro。
+- **其他机型的固件。** 目前只测试过 Pura 70 Pro+ 和 MateBook Pro。
 
 ## 工作原理
 
-HarmonyOS的每个进程都作为应用内的普通Linux进程运行。Android内核没有的功能，以及应用无权使用的系统调用，都由Droidmony的运行时代为处理。
+HarmonyOS 的每个进程都作为应用内的普通 Linux 进程运行。Android 内核没有的功能，以及应用无权使用的系统调用，都由 Droidmony 的运行时代为处理。
 
-图形部分使用Mesa的Turnip驱动（Adreno）或PanVK驱动（Mali），加上为HarmonyOS编写的适配层，交给手机的GPU绘制。画面、触摸、声音、视频、相机、Wi-Fi和SIM卡通过专用驱动与Android连接。
+图形部分使用 Mesa 的 Turnip 驱动（Adreno）或 PanVK 驱动（Mali），加上为 HarmonyOS 编写的适配层，交给手机的 GPU 绘制。画面、触摸、声音、视频、相机、传感器、振动、Wi-Fi 和 SIM 卡通过专用驱动与 Android 连接。
 
-详情请参阅[docs/how-it-works.md](docs/how-it-works.md)（英文）。
+详情请参阅 [docs/how-it-works.md](docs/how-it-works.md)（英文）。
 
 ## 开始使用
 
-1. 从[发布页面](https://github.com/NarYuki/Droidmony/releases/latest)下载APK并安装，也可以[自行构建](docs/building.zh.md)。
-2. 打开Droidmony，在初次设置中解除电池和进程数的限制。HarmonyOS会使用100多个进程。
-3. 创建容器。应用会从HUAWEI的服务器下载固件（7 GB，桌面版为12 GB），也可以使用已有的更新包。
+1. 从[发布页面](https://github.com/NarYuki/Droidmony/releases/latest)下载 APK 并安装，也可以[自行构建](docs/building.zh.md)。
+2. 打开 Droidmony，在初次设置中解除电池和进程数的限制。HarmonyOS 会使用 100 多个进程。
+3. 创建容器。应用会从 HUAWEI 的服务器下载固件（7 GB，桌面版为 12 GB），也可以使用已有的更新包。
 4. 启动容器，完成初始设置。
 
-需要Android 12或更高版本，以及4.19或更高版本的内核。创建容器需要13 GB可用空间，桌面版需要22 GB。
+需要 Android 12 或更高版本，以及 4.19 或更高版本的内核。创建容器需要 13 GB 可用空间，桌面版需要 22 GB。
 
 ## 参与项目
 
-问题、建议和机型测试结果请提交到[issue](https://github.com/NarYuki/Droidmony/issues/new/choose)，使用上的疑问请发到[Discussions](https://github.com/NarYuki/Droidmony/discussions)。提交Pull Request的方法见[CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。也欢迎翻译应用（[翻译方法](docs/translating.zh.md)）。安全漏洞请[私下报告](SECURITY.md#安全)。
+问题、建议和机型测试结果请提交到 [issue](https://github.com/NarYuki/Droidmony/issues/new/choose)，使用上的疑问请发到 [Discussions](https://github.com/NarYuki/Droidmony/discussions)。提交 Pull Request 的方法见 [CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。也欢迎翻译应用（[翻译方法](docs/translating.zh.md)）。安全漏洞请[私下报告](SECURITY.md#安全)。
 
 ## 权利声明
 
-Droidmony是独立项目，与Huawei和Google没有关联。HarmonyOS、HUAWEI、Pura、MateBook和AppGallery是Huawei的商标，Android是Google LLC的商标。本仓库不包含HUAWEI的固件。
+Droidmony 是独立项目，与 Huawei 和 Google 没有关联。HarmonyOS、HUAWEI、Pura、MateBook 和 AppGallery 是 Huawei 的商标，Android 是 Google LLC 的商标。本仓库不包含 HUAWEI 的固件。
 
-图标中的机器人由Google创建并共享的Android机器人修改而成，依照[知识共享 署名3.0](https://creativecommons.org/licenses/by/3.0/)许可证使用。
+图标中的机器人由 Google 创建并共享的 Android 机器人修改而成，依照[知识共享 署名 3.0](https://creativecommons.org/licenses/by/3.0/)许可证使用。
 
 ## 许可证
 
@@ -80,6 +80,8 @@ Droidmony是独立项目，与Huawei和Google没有关联。HarmonyOS、HUAWEI�
 
 ## 致谢
 
-Droidmony的灵感来自[iDroid](https://github.com/tiann/iDroid)，在此衷心感谢。
+Droidmony 的灵感来自 [iDroid](https://github.com/tiann/iDroid)，在此衷心感谢。
 
-Mali GPU的移植由[adamk324](https://github.com/adamk324)完成，基于Mesa的PanVK以及[panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android)针对Arm内核驱动的补丁。
+Mali GPU 的移植由 [adamk324](https://github.com/adamk324) 完成，基于 Mesa 的 PanVK 以及 [panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android) 针对 Arm 内核驱动的补丁。
+
+可选的系统级桥接能力（如 WLAN 扫描与切换）使用 RikkaApps 的 [Shizuku-API](https://github.com/RikkaApps/Shizuku-API)，并以 [HSSkyBoy/Shizuku](https://github.com/HSSkyBoy/Shizuku) 作为设计标准和推荐版本。

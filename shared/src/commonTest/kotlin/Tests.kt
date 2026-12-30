@@ -138,6 +138,15 @@ class Tests {
         assertEquals(30, Meter.ticks("12 (a) b) (x) S 1 2 3 4 5 6 7 8 9 10 10 20 0 0 20")); assertEquals(3072, Meter.own("VmRSS: 9 kB\nRssAnon:\t 1 kB\nVmSwap: 2 kB\n"))
         assertEquals(50f, Meter.load(mapOf(1 to 0L, 2 to 500L), mapOf(1 to 100L, 3 to 900L), 1000, 2)); assertEquals("1.5 KB", Meter.size(1536)); assertEquals("4.1 GB", Meter.size(4444444444)); assertEquals("0 B", Meter.size(0))
     }
+    @Test fun memory() {
+        assertEquals(0, Meter.soldRamGb(0L)); assertEquals(0, Meter.soldRamGb(-1L)); assertTrue(Meter.ramSupported(0L))
+        assertEquals(2, Meter.soldRamGb(1_900_000_000L)); assertFalse(Meter.ramSupported(1_900_000_000L))
+        assertEquals(4, Meter.soldRamGb(3_700_000_000L)); assertFalse(Meter.ramSupported(3_700_000_000L))
+        assertEquals(4, Meter.soldRamGb(4L shl 30)); assertFalse(Meter.ramSupported(4L shl 30))
+        assertEquals(6, Meter.soldRamGb(5_600_000_000L)); assertTrue(Meter.ramSupported(5_600_000_000L))
+        assertEquals(8, Meter.soldRamGb(7_500_000_000L)); assertTrue(Meter.ramSupported(7_500_000_000L))
+        assertEquals(12, Meter.soldRamGb(11_500_000_000L)); assertEquals(32, Meter.soldRamGb(30_000_000_000L))
+    }
     @Test fun link() {
         val s = Settings(); val real = "state=5\nsim=44010\nsimname=A\nnet=44010\nnetname=A\nlevel=3\ntype=13\nzone=32400\n"
         assertEquals(real, Link.sim(s, 0, real)); s["sim.0.type"] = "20"; s["sim.0.name"] = "My Net"; assertTrue(Link.sim(s, 0, real).contains("netname=My Net\nlevel=3\ntype=20\nzone=32400")); assertTrue(Link.sim(s, 0, "state=1\n").contains("sim=00101")); assertEquals(real, Link.sim(s, 1, real))
@@ -217,4 +226,143 @@ class Tests {
 
     @Test fun licencesAreReadAndFlow() { val p = Licences.read("# x\n= @inside\nMesa|26|MIT|A, B|https://x|mesa.txt|@mesa\n\n= @libraries\n"); assertEquals(2, p.size); assertEquals("@inside", p[0].name); assertEquals("@mesa", p[0].list[0].about); assertEquals("mesa.txt", p[0].list.single().file); assertTrue(p[1].list.isEmpty())
         assertEquals(listOf("GNU GPL\nVersion 3", "The licenses for most software are designed to take away your freedom"), Licences.flow("      GNU GPL\n   Version 3\n\n  The licenses for most software are designed to take away your\nfreedom\n")) }
+
+    @Test fun wifiScan() {
+        assertEquals(0, WifiScan.secFromFlags("[ESS]"))
+        assertEquals(1, WifiScan.secFromFlags("[WEP][ESS]"))
+        assertEquals(2, WifiScan.secFromFlags("[WPA2-PSK-CCMP][ESS]"))
+        assertEquals(3, WifiScan.secFromFlags("[WPA2-EAP/SHA1-CCMP][ESS]"))
+        assertEquals(4, WifiScan.secFromFlags("[WPA2-PSK+SAE-CCMP][ESS]"))
+        assertEquals(6, WifiScan.secFromFlags("[OWE-CCMP][ESS]"))
+        assertEquals("open", WifiScan.cmdSecArg(0))
+        assertEquals("owe", WifiScan.cmdSecArg(6))
+        assertEquals("wpa3", WifiScan.cmdSecArg(4))
+        assertEquals("wep", WifiScan.cmdSecArg(1))
+        assertEquals("wpa2", WifiScan.cmdSecArg(2))
+
+        val hex64 = "0123456789abcdef".repeat(4)
+        assertTrue(WifiScan.isPlaceholderSecret("msh-no-password"))
+        assertFalse(WifiScan.isPlaceholderSecret("real-password"))
+        assertTrue(WifiScan.isRawHexPsk(hex64))
+        assertFalse(WifiScan.isRawHexPsk(hex64.drop(1)))
+        assertFalse(WifiScan.isRawHexPsk(hex64.drop(1) + "g"))
+        assertTrue(WifiScan.validSecret(0, ""))
+        assertTrue(WifiScan.validSecret(6, ""))
+        assertFalse(WifiScan.validSecret(2, "msh-no-password"))
+        assertFalse(WifiScan.validSecret(2, "short"))
+        assertTrue(WifiScan.validSecret(2, "12345678"))
+        assertTrue(WifiScan.validSecret(2, hex64))
+        assertTrue(WifiScan.validSecret(4, "abc"))
+        assertFalse(WifiScan.validSecret(4, ""))
+        assertFalse(WifiScan.validSecret(1, "msh-no-password"))
+        assertTrue(WifiScan.validSecret(1, "12345"))
+
+        val cjk = "测试网络名称超长一二三四五六"
+        val truncated = WifiScan.cleanSsid(cjk)
+        assertTrue(truncated.encodeToByteArray().size <= 32)
+        assertTrue(cjk.startsWith(truncated))
+        assertEquals("a b c", WifiScan.cleanSsid("a\tb\nc"))
+
+        val formatted = WifiScan.formatScan(listOf(
+            WifiScan.Ap("Weak", "aa:bb:cc:dd:ee:01", 2412, -75, 2, 4),
+            WifiScan.Ap("BadZero", "00:00:00:00:00:00", 2412, -30, 2, 4),
+            WifiScan.Ap("Strong", "AA:BB:CC:DD:EE:02", 5180, -42, 4, 6),
+            WifiScan.Ap("StrongDup", "aa:bb:cc:dd:ee:02", 5180, -60, 4, 6),
+            WifiScan.Ap("BadFreq", "aa:bb:cc:dd:ee:03", 0, -50, 0, 0)
+        ))
+        assertEquals(
+            "aa:bb:cc:dd:ee:02\t5180\t-42\t4\t6\tStrong\n" +
+            "aa:bb:cc:dd:ee:01\t2412\t-75\t2\t4\tWeak\n",
+            formatted
+        )
+
+        val parsed = WifiScan.parseCmdScanResults("""
+            BSSID              Frequency  RSSI  Age(sec)  SSID                                 Flags
+            11:22:33:44:55:66  5180       -48   1.23      My [5G] Home                         [WPA2-PSK-CCMP][ESS]
+            aa:bb:cc:dd:ee:ff  2437       -62   2.50      客厅 Wi-Fi                           [WPA2-SAE-CCMP][ESS]
+            00:11:22:33:44:55  2412       -70   0.50      Open Cafe                            [ESS]
+            32:**:**:**:a0:a8  5745       -55   1.00      Masked AP                            [WPA2-PSK-CCMP][ESS]
+            00:07:46:70:08:df  5200       -87(0:-92/1:-89)  2.062  Skyworth6676                [WPA2-PSK-CCMP-128][RSN-PSK-CCMP-128][ESS]
+            da:31:2c:73:78:b1  5200       -86(0:-88/1:-90)  2.113                              [WPA2-PSK-CCMP-128][RSN-PSK+SAE-CCMP-128][ESS][MFPC]
+            b6:6b:11:32:47:e3  5745       -71(0:-72/1:-81)  2.552  智慧平板显示终端              [WPA2-PSK-CCMP-128][RSN-PSK-CCMP-128][ESS]
+        """.trimIndent())
+        assertEquals(6, parsed.size)
+        assertEquals(WifiScan.Ap("My [5G] Home", "11:22:33:44:55:66", 5180, -48, 2, 5), parsed[0])
+        assertEquals(WifiScan.Ap("客厅 Wi-Fi", "aa:bb:cc:dd:ee:ff", 2437, -62, 4, 4), parsed[1])
+        assertEquals(WifiScan.Ap("Open Cafe", "00:11:22:33:44:55", 2412, -70, 0, 4), parsed[2])
+        assertEquals("Masked AP", parsed[3].ssid)
+        assertTrue(WifiScan.validBssid(parsed[3].bssid))
+        assertTrue(WifiScan.isSyntheticBssid(parsed[3].bssid))
+        assertFalse(WifiScan.isSyntheticBssid("00:07:46:70:08:df"))
+        assertTrue(WifiScan.isSyntheticBssid("02:00:00:00:00:00"))
+        assertEquals(WifiScan.Ap("Skyworth6676", "00:07:46:70:08:df", 5200, -87, 2, 5), parsed[4])
+        assertEquals(WifiScan.Ap("智慧平板显示终端", "b6:6b:11:32:47:e3", 5745, -71, 2, 5), parsed[5])
+
+        val status = WifiScan.parseCmdStatus("""
+            Wifi is enabled
+            ==== ClientModeManager instance: ConcreteClientModeManager{id=1 iface=wlan1 role=ROLE_CLIENT_SECONDARY} ====
+            Wifi is not connected
+            ==== ClientModeManager instance: ConcreteClientModeManager{id=2 iface=wlan0 role=ROLE_CLIENT_PRIMARY} ====
+            Wifi is connected to "Home 5G"
+            WifiInfo: SSID: "Home 5G", BSSID: 32:**:**:**:a0:a8, Security type: 4, Supplicant state: COMPLETED, Wi-Fi standard: 11ax, RSSI: -51, Link speed: 866Mbps, Frequency: 5180MHz
+        """.trimIndent())
+        assertEquals(
+            "ssid=Home 5G\nbssid=02:00:00:00:00:00\nrssi=-51\nfreq=5180\nspeed=866\nsecurity=4\nstandard=6\n",
+            status
+        )
+        assertEquals("", WifiScan.parseCmdStatus("Wifi is enabled\nWifi is not connected\n"))
+    }
+
+    @Test fun displayCutout() {
+        assertEquals("auto", Settings()[Settings.CUTOUT])
+
+        // auto: uses exact pathBounds (top > 0) when strictly inside boundingTop
+        val topRect = Cutout(577, 0, 66, 98)
+        val realHole = Cutout(577, 32, 66, 66)
+        assertEquals(realHole, Panel.cutout("auto", 1220, topRect, realHole))
+
+        // auto: rejects multi-cutout pathBounds spanning outside boundingTop, keeps boundingTop
+        val multiSpan = Cutout(577, 32, 66, 2600)
+        assertEquals(topRect, Panel.cutout("auto", 1220, topRect, multiSpan))
+
+        // auto: never fabricates a cutout when phone has none, a corner cutout, or a top-edge notch
+        assertNull(Panel.cutout("auto", 1220, null, null))
+        val corner = Cutout(24, 24, 60, 60)
+        assertEquals(corner, Panel.cutout("auto", 1080, Cutout(0, 0, 96, 96), corner))
+        assertEquals(topRect, Panel.cutout("auto", 1220, topRect, null))
+
+        // center: preserves an already centered floating hole, or recovers top = bottom - width for single punch-hole ROMs without getCutoutPath()
+        val realWideHole = Cutout(560, 28, 100, 64)
+        assertEquals(realWideHole, Panel.cutout("center", 1220, Cutout(560, 0, 100, 92), realWideHole))
+        assertEquals(Cutout(577, 32, 66, 66), Panel.cutout("center", 1220, topRect, null))
+        assertEquals(Cutout(568, 28, 84, 84), Panel.cutout("center", 1220, Cutout(568, 0, 84, 112), null))
+        // center: wide notch or missing cutout falls back to screen-scaled punch-hole
+        assertEquals(Cutout(577, 32, 66, 66), Panel.cutout("center", 1220, Cutout(460, 0, 300, 98), null))
+        assertEquals(Cutout(510, 29, 59, 59), Panel.cutout("center", 1080, null, null))
+        assertEquals(Cutout(681, 38, 78, 78), Panel.cutout("center", 1440, null, null))
+        // stays inside shallower physical bounding rect when width >= bottom or fallback applies
+        assertEquals(Cutout(577, 14, 66, 66), Panel.cutout("center", 1220, Cutout(555, 0, 110, 80), null))
+
+        // unrotateCutout maps rotated display cutouts back to portrait (rotation 0) coordinates
+        val cornerPortrait = Cutout(20, 30, 60, 70) // left=20, top=30, right=80, bottom=100 on 1220x2712
+        assertEquals(cornerPortrait, Panel.unrotateCutout(cornerPortrait, 1220, 2712, 0))
+        assertEquals(cornerPortrait, Panel.unrotateCutout(Cutout(30, 1140, 70, 60), 1220, 2712, 1))
+        assertEquals(cornerPortrait, Panel.unrotateCutout(Cutout(1140, 2612, 60, 70), 1220, 2712, 2))
+        assertEquals(cornerPortrait, Panel.unrotateCutout(Cutout(2612, 20, 70, 60), 1220, 2712, 3))
+
+        // none: clears cutout
+        assertNull(Panel.cutout("none", 1220, topRect, realHole))
+
+        // applyCutout handles normal tags, whitespace-padded tags, and self-closing tags
+        val xmlSpaced = "<config><cutoutArea >1 2 3 4</cutoutArea><defaultDisplayCutoutPath >M1 2 Z</defaultDisplayCutoutPath></config>"
+        assertEquals(
+            "<config><cutoutArea>577 32 66 66</cutoutArea><defaultDisplayCutoutPath>M577 32 L643 32 v 66 h -66 Z</defaultDisplayCutoutPath></config>",
+            Panel.applyCutout(xmlSpaced, Cutout(577, 32, 66, 66))
+        )
+        val xmlSelfClosing = "<config><cutoutArea/><defaultDisplayCutoutPath/></config>"
+        assertEquals(
+            "<config><cutoutArea>0 0 0 0</cutoutArea><defaultDisplayCutoutPath></defaultDisplayCutoutPath></config>",
+            Panel.applyCutout(xmlSelfClosing, null)
+        )
+    }
 }

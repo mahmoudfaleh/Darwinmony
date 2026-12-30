@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher's menu on the app's icon (a long press): straight to Droidmony's settings. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut
+      android:shortcutId="settings"
+      android:enabled="true"
+      android:icon="@drawable/ic_shortcut_settings"
+      android:shortcutShortLabel="@string/settings"
+      android:shortcutLongLabel="@string/settings">
+    <intent
+        android:action="moe.n4tsu.ash.SETTINGS"
+        android:targetPackage="moe.n4tsu.ash"
+        android:targetClass="moe.n4tsu.ash.Home"/>
+  </shortcut>
+</shortcuts>

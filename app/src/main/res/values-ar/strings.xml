@@ -22,11 +22,16 @@
     <string name="kernel">النواة</string>
     <!-- %1$s: version of the kernel -->
     <string name="needs_4_19_or_newer">%1$s · يتطلب 4.19 أو أحدث</string>
+    <!-- %1$s: amount of memory, like 8 GB -->
+    <string name="needs_6_gb_or_more">%1$s · يتطلب 6 GB أو أكثر</string>
     <string name="free_space">المساحة المتاحة</string>
     <!-- %1$s: free space, like 20 GB; %2$s: space that is needed -->
     <string name="needs">%1$s · المطلوب %2$s</string>
     <string name="only_adreno_and_mali_are_supported">لا يستطيع HarmonyOS رسم شاشته إلا على معالجات الرسوميات Adreno (Snapdragon) ومعالجات Mali أو Immortalis الأحدث، بدءًا من Mali-G310 وG610 وG710.</string>
     <string name="linux_4_19_or_newer">مطلوب Linux 4.19 أو أحدث.</string>
+    <string name="not_enough_memory">الذاكرة غير كافية</string>
+    <string name="memory_too_low">يلزم توفر 6 GB من الذاكرة على الأقل. في الأجهزة ذات الذاكرة الأقل، يغلق Android تطبيق Droidmony أثناء تشغيل HarmonyOS.</string>
+    <string name="memory_tight">ذاكرة 6 GB محدودة لتشغيل HarmonyOS، وقد يغلقه Android عند الضغط. يُنصح بـ 8 GB أو أكثر.</string>
     <!-- %1$s: a size, like 7 GB -->
     <string name="creating_a_container_takes_make">إنشاء الحاوية يتطلب %1$s. وفّر بعض المساحة أولًا.</string>
     <string name="lift_the_battery_limit">ارفع قيد البطارية</string>
@@ -544,6 +549,8 @@
     <string name="limited_harmonyos_can_stop_with">مقيّد: قد يتوقف HarmonyOS عند إطفاء الشاشة</string>
     <string name="limited_harmonyos_can_end_halfway">مقيّد: قد ينتهي HarmonyOS في منتصف الطريق</string>
     <string name="name_of_the_wi_fi">اسم Wi-Fi</string>
+    <string name="shizuku_not_installed">غير مثبّت</string>
+    <string name="shizuku_not_running">غير قيد التشغيل</string>
     <string name="all_in_androids_settings">الكل في إعدادات Android</string>
     <string name="about_droidmony">حول Droidmony</string>
     <string name="runs_harmonyos_own_programs_as">يشغّل برامج HarmonyOS الأصلية كعمليات عادية لتطبيق Android؛ دون آلة افتراضية ودون root. الـ firmware خاص بـ HUAWEI وليس جزءًا من التطبيق، والتطبيق غير مطوّر أو معتمد من HUAWEI.</string>

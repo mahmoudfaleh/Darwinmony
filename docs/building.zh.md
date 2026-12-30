@@ -10,7 +10,7 @@
 
 1. `sh tools/sysroot.sh`：将HarmonyOS部分所需的头文件放入`build/sysroot`。
 2. `MESA=git检出目录 sh drivers/mesa/mesa.sh`：构建Turnip和OpenGL ES（`build/vulkan.tu.so`、`build/gles`）。所用的提交写在脚本中。
-3. `sh drivers/mali/mali.sh`：按脚本中写明的提交获取Mesa和针对Arm内核驱动的补丁，构建PanVK（`build/vulkan.mali.so`）。仅限Linux，所需软件包见`.github/actions/parts/action.yml`。
+3. `sh drivers/mali/mali.sh`：按脚本中写明的提交获取Mesa和针对Arm内核驱动的补丁，构建PanVK（`build/vulkan.mali.so`）。仅限Linux，所需软件包见`.github/actions/parts/action.yml`。麒麟990 / Mali-G76（HarmonyOS 4.2）改用`sh drivers/mali/kirin.sh`：它按固定提交获取Mesa 27和soulexit的PanVK补丁并生成同一个输出，需要与sysroot头文件匹配的clang 20（见[麒麟990说明](kirin990.md)，其中有macOS上的Docker命令）。在容器里构建、需要忽略宿主机的`local.env`时，设置`DROIDMONY_IGNORE_LOCAL_ENV=1`。
 4. `sh chip/build.sh`：下载OpenHarmony的源代码，构建安全芯片（`build/chip`）。所用的提交写在`chip/sources.txt`中。不需要固件。
 
 之后：
