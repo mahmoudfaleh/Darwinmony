@@ -116,6 +116,32 @@ int main(){
     VkImageCreateInfo im{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,&nb};
     im.imageType=VK_IMAGE_TYPE_2D;im.extent={256,128,1};im.format=ci.imageFormat;
     im.arrayLayers=im.mipLevels=1;im.samples=VK_SAMPLE_COUNT_1_BIT;im.usage=ci.imageUsage;
+    // MatePad DDGR log: 232x232, format 37, mipLevels 1, usage 151.
+    auto local=im;local.pNext=nullptr;local.extent={232,232,1};local.usage=151;
+    VkImageFormatProperties caps{};
+    assert(!discovery::image({},local.format,local.imageType,local.tiling,local.usage,0,&caps));
+    assert(caps.maxExtent.width>=232);
+    VkImage scratch;
+    assert(!createImage(d,&local,nullptr,&scratch));
+    VkMemoryRequirements need{};
+    requirements(d,scratch,&need);
+    assert(need.size==232*232*4);
+    VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,need.size,0};
+    VkDeviceMemory backing;
+    assert(!allocate(d,&alloc,nullptr,&backing)&&!bindImage(d,scratch,backing,0));
+    destroyImage(d,scratch,nullptr);
+    ((PFN_vkFreeMemory)guestGetDeviceProcAddr(d,"vkFreeMemory"))(d,backing,nullptr);
+    local.usage|=VK_IMAGE_USAGE_STORAGE_BIT;
+    assert(createImage(d,&local,nullptr,&scratch)==VK_ERROR_FORMAT_NOT_SUPPORTED);
+    im.usage=151;
+    VkPhysicalDeviceExternalImageFormatInfo oh{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO,nullptr,
+        VK_EXTERNAL_MEMORY_HANDLE_TYPE_OH_NATIVE_BUFFER_BIT_OHOS};
+    VkPhysicalDeviceImageFormatInfo2 rgbaQuery{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,&oh,
+        im.format,im.imageType,im.tiling,im.usage,0};
+    VkExternalImageFormatProperties externalCaps{VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES};
+    VkImageFormatProperties2 answer{VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,&externalCaps};
+    assert(!discovery::image2({},&rgbaQuery,&answer));
+    assert(externalCaps.externalMemoryProperties.externalMemoryFeatures&VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT);
     VkImage imported;
     assert(!createImage(d,&im,nullptr,&imported));
     handle.stride=256*4;handle.size=handle.stride*128;

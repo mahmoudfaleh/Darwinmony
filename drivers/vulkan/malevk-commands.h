@@ -1,6 +1,17 @@
 // Synchronous, single-queue WSI. The Android renderer waits for completion
 // before acknowledging a batch, so a successful flush needs no GPU fence fd.
 namespace wsi {
+// DDGR combines color, transfer, sampling and input-attachment usage (151).
+// Image storage limits are separate from the inline texture upload limit.
+constexpr u32 rgbaUsage=VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|
+    VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+static bool colorUsage(u32 usage){
+    return (usage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)&&!(usage&~rgbaUsage);
+}
+static u32 storageEdge(VkImageTiling tiling,u32 usage){
+    if(tiling==VK_IMAGE_TILING_OPTIMAL&&colorUsage(usage))return 4096;
+    return (usage&VK_IMAGE_USAGE_SAMPLED_BIT)?malevk::MaxEdge:1024;
+}
 struct NativeInfo {VkStructureType type;const void* next;BufferHandle* handle;};
 static VkResult usage(VkDevice,VkFormat f,VkImageUsageFlags,u64* out){
     if(f!=VK_FORMAT_R8G8B8A8_UNORM)return VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -11,6 +22,8 @@ static VkResult nativeImage(const VkImageCreateInfo* ci,VkImage* out){
     for(auto p=(const VkBaseInStructure*)ci->pNext;p;p=p->pNext){
         if(p->sType==VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO)
             external=((const VkExternalMemoryImageCreateInfo*)p)->handleTypes==VK_EXTERNAL_MEMORY_HANDLE_TYPE_OH_NATIVE_BUFFER_BIT_OHOS;
+        if(p->sType==VK_STRUCTURE_TYPE_EXTERNAL_FORMAT_OHOS&&((const VkExternalFormatOHOS*)p)->externalFormat)
+            return VK_ERROR_FORMAT_NOT_SUPPORTED;
         if(int(p->sType)!=1000453001)continue;
         auto h=((const NativeInfo*)p)->handle;
         if(!h||h->fd<0||h->format!=12||h->width<=0||h->height<=0||
@@ -18,7 +31,7 @@ static VkResult nativeImage(const VkImageCreateInfo* ci,VkImage* out){
            ci->extent.height!=u32(h->height)||ci->extent.depth!=1||
            ci->format!=VK_FORMAT_R8G8B8A8_UNORM||ci->imageType!=VK_IMAGE_TYPE_2D||
            ci->arrayLayers!=1||ci->mipLevels!=1||ci->samples!=VK_SAMPLE_COUNT_1_BIT||
-           ci->usage!=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+           !colorUsage(ci->usage))return VK_ERROR_FORMAT_NOT_SUPPORTED;
         auto t=new Target{};
         if(!t)return VK_ERROR_OUT_OF_HOST_MEMORY;
         t->fd=fcntl(h->fd,F_DUPFD_CLOEXEC,0);
@@ -30,7 +43,7 @@ static VkResult nativeImage(const VkImageCreateInfo* ci,VkImage* out){
        !ci->extent.width||ci->extent.width>16384||!ci->extent.height||ci->extent.height>16384||
        ci->format!=VK_FORMAT_R8G8B8A8_UNORM||ci->arrayLayers!=1||ci->mipLevels!=1||
        ci->tiling!=VK_IMAGE_TILING_OPTIMAL||ci->samples!=VK_SAMPLE_COUNT_1_BIT||
-       ci->usage!=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+       !colorUsage(ci->usage))return VK_ERROR_FORMAT_NOT_SUPPORTED;
     auto t=new Target{};
     if(!t)return VK_ERROR_OUT_OF_HOST_MEMORY;
     t->w=ci->extent.width;t->h=ci->extent.height;t->external=true;

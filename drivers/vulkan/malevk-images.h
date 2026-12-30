@@ -1,5 +1,5 @@
 // Linear RGBA8 staging images. The host snapshots bound ranges at upload.
-VkResult VKAPI_CALL createImage(VkDevice d,const VkImageCreateInfo* ci,const VkAllocationCallbacks* cb,VkImage* out){
+static VkResult makeImage(VkDevice d,const VkImageCreateInfo* ci,const VkAllocationCallbacks* cb,VkImage* out){
     if(ci&&ci->pNext&&out&&!cb)return wsi::nativeImage(ci,out);
     if(!ci||!out||cb||ci->pNext||ci->flags||ci->sType!=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO||
        ci->imageType!=VK_IMAGE_TYPE_2D||ci->format!=VK_FORMAT_R8G8B8A8_UNORM||
@@ -7,12 +7,12 @@ VkResult VKAPI_CALL createImage(VkDevice d,const VkImageCreateInfo* ci,const VkA
        ci->mipLevels!=1||ci->arrayLayers!=1||ci->extent.depth!=1||
        !ci->extent.width||!ci->extent.height||!ci->usage)return VK_ERROR_FORMAT_NOT_SUPPORTED;
     bool linear=ci->tiling==VK_IMAGE_TILING_LINEAR;
-    u32 limit=ci->usage&VK_IMAGE_USAGE_SAMPLED_BIT?MaxEdge:1024;
+    u32 limit=wsi::storageEdge(ci->tiling,ci->usage);
     if((!linear&&ci->tiling!=VK_IMAGE_TILING_OPTIMAL)||
        (ci->initialLayout!=VK_IMAGE_LAYOUT_UNDEFINED&&(!linear||ci->initialLayout!=VK_IMAGE_LAYOUT_PREINITIALIZED))||
        ci->extent.width>limit||ci->extent.height>limit||
-       ci->usage&~(VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|
-                   VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))return VK_ERROR_FORMAT_NOT_SUPPORTED;
+       (ci->usage&~wsi::rgbaUsage)||
+       ((ci->usage&VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)&&(linear||!wsi::colorUsage(ci->usage))))return VK_ERROR_FORMAT_NOT_SUPPORTED;
     auto g=guest(d);
     for(auto& i:g->images)if(!i.token){
         i={++g->serial,0,0,ci->extent.width,ci->extent.height,ci->usage};
@@ -20,6 +20,21 @@ VkResult VKAPI_CALL createImage(VkDevice d,const VkImageCreateInfo* ci,const VkA
         return VK_SUCCESS;
     }
     return VK_ERROR_TOO_MANY_OBJECTS;
+}
+VkResult VKAPI_CALL createImage(VkDevice d,const VkImageCreateInfo* ci,const VkAllocationCallbacks* cb,VkImage* out){
+    auto result=makeImage(d,ci,cb,out);
+#ifdef MALEVK_GUEST_LOG
+    static u32 counts[4];
+    if(ci&&__atomic_fetch_add(&counts[(ci->pNext?2:0)+(result!=VK_SUCCESS)],1,__ATOMIC_RELAXED)<3){
+        char detail[96];
+        snprintf(detail,sizeof detail,"%ux%u_fmt%u_use%u_flags%u_mip%u_tile%u_next%u_cb%u_err%u",
+            ci->extent.width,ci->extent.height,unsigned(ci->format),ci->usage,ci->flags,ci->mipLevels,
+            unsigned(ci->tiling),ci->pNext?unsigned(((const VkBaseInStructure*)ci->pNext)->sType):0u,
+            unsigned(cb!=nullptr),unsigned(-int(result)));
+        wsi::trace("image",detail);
+    }
+#endif
+    return result;
 }
 void VKAPI_CALL destroyImage(VkDevice d,VkImage handle,const VkAllocationCallbacks*){
     if(auto i=guest(d)->image(handle))*i={};

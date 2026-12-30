@@ -173,3 +173,19 @@ frame. This does not guarantee physical presentation on the panel.
 In Save all logs, now/display.log records state changes. The surface flag
 describes the current attachment. Received, dropped (missing surface)
 and layerRejected record whether each event occurred during the run.
+
+### V20 RGBA image allocation
+
+A booted guest with an attached surface and no received frame can still
+be failing in the guest renderer. Check hilog for NativeBufferUtils and
+DDGR image errors. V20 accepts the combined RGBA8 usage mask 151 on
+optimal color images and OHOS render targets. The native test exercises
+the recorded 232 × 232 allocation and a separate imported buffer with
+that mask. The 4096-pixel guest color storage limit is independent of
+the 128-pixel inline texture upload limit. This does not implement input
+attachment shaders or general offscreen framebuffers.
+
+The guest trace records a few creation results per process. For example,
+fmt37_use151 identifies the RGBA request and err11 indicates
+VK_ERROR_FORMAT_NOT_SUPPORTED. The next field gives the first extension
+structure type, or zero for an empty chain.
