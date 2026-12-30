@@ -11,7 +11,7 @@ import java.util.zip.*
  */
 object Journal {
     /** run/NAME: the kernel's log, init, the runtime, its helper, HarmonyOS (only while Settings.JOURNAL is on, and at an orderly end), Droidmony itself (kept when the start is over). */
-    val files = listOf("kmsg", "init.log", "rt.log", "d.log", "hilog.log", "app.log")
+    val files = listOf("graphics.log", "kmsg", "init.log", "rt.log", "d.log", "hilog.log", "app.log")
     const val KEEP = 8; private const val MOST = 16L shl 20; private const val REST = 2 shl 20 // a start that breaks down is tried again at once, three times
     fun folder(base: File, ago: Int) = if (ago == 0) File(base, "run") else File(base, "run/before.$ago")
     /** The earlier starts there are, by the time they ended; the latest first. */

@@ -3,7 +3,7 @@ package moe.n4tsu.ash
 /** Settings for the driver HarmonyOS draws with, determined on Android's side. */
 object Gpu {
     @JvmStatic private external fun supported(): Boolean
-    val maleoon by lazy {
+    @JvmStatic val maleoon by lazy {
         val node = java.io.File("/dev/hvgr0")
         node.canRead() && node.canWrite() && !java.io.File("/dev/mali0").exists() &&
             !java.io.File("/dev/kgsl-3d0").exists() && try {

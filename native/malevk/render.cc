@@ -19,6 +19,42 @@ static const u32 fs[]={
 };
 struct Renderer {
     Texture textures[2]{};
+    Geometry geometry{};
+    VkBuffer mesh{};
+    VkDeviceMemory meshMemory{};
+    void* mapped=nullptr;
+    VkResult loadGeometry(const Upload& u){
+        auto data=u.data+(u.vsBytes+u.fsBytes)/4;
+        memcpy(&geometry,data,sizeof geometry);
+        u32 bytes=geometry.vertices+geometry.indices;
+        if(!bytes)return VK_SUCCESS;
+        VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        info.size=bytes;info.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        CHECK(vkCreateBuffer(dev,&info,nullptr,&mesh));
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(dev,mesh,&req);
+        Texture allocator;allocator.dev=dev;
+        CHECK(allocator.allocate(memoryTypes,req,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,&meshMemory));
+        CHECK(vkBindBufferMemory(dev,mesh,meshMemory,0));
+        CHECK(vkMapMemory(dev,meshMemory,0,bytes,0,&mapped));
+        memcpy(mapped,data+sizeof geometry/4,bytes);
+        return VK_SUCCESS;
+    }
+    bool inBounds(const Op& op)const{
+        auto d=op.data;
+        if(op.code==Draw)return !geometry.topology;
+        if(op.code!=DrawArrays&&op.code!=DrawIndexed)return true;
+        if(!geometry.topology)return false;
+        u32 limit=geometry.components?geometry.vertices/geometry.stride:0x7fffffffu;
+        if(op.code==DrawArrays)return d[2]+d[0]<=limit;
+        if(d[2]+d[0]>geometry.indices/4)return false;
+        auto indices=(const u32*)mapped+geometry.vertices/4+d[2];
+        for(u32 j=0;j<d[0];j++){
+            i64_ index=i64_(indices[j])+int32_t(d[4]);
+            if(index<0||index>=limit)return false;
+        }
+        return true;
+    }
     VkPhysicalDeviceMemoryProperties memoryTypes{};
     VkInstance instance{};
     VkDevice dev{};
@@ -152,6 +188,10 @@ struct Renderer {
         return vkCreateFence(dev,&fc,nullptr,&fence);
     }
     void releasePipeline(){
+        if(mapped)vkUnmapMemory(dev,meshMemory);
+        vkDestroyBuffer(dev,mesh,nullptr);
+        vkFreeMemory(dev,meshMemory,nullptr);
+        geometry={};mesh={};meshMemory={};mapped=nullptr;
         vkDestroyPipeline(dev,pipeline,nullptr); pipeline={};
         vkDestroyPipelineLayout(dev,layout,nullptr); layout={};
         for(auto& shader:shaders){vkDestroyShaderModule(dev,shader,nullptr);shader={};}
@@ -164,7 +204,8 @@ struct Renderer {
         CHECK(vkResetCommandPool(dev,pool,0));
         releasePipeline();
         for(u32 i=0;i<u.count();i++)CHECK(textures[i].init(dev,memoryTypes,u,i));
-        CHECK(textures[0].descriptors(textures,spec));
+        if(u.count()){CHECK(textures[0].descriptors(textures,spec));}
+        else {CHECK(loadGeometry(u));}
         return makePipeline(&u);
     }
     VkResult makePipeline(const Upload* u=nullptr){
@@ -187,7 +228,14 @@ struct Renderer {
         CHECK(vkCreatePipelineLayout(dev,&lc,nullptr,&layout));
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-        ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        ia.topology=geometry.topology?VkPrimitiveTopology(geometry.topology):VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkVertexInputBindingDescription binding{0,geometry.stride,VK_VERTEX_INPUT_RATE_VERTEX};
+        VkVertexInputAttributeDescription attr{0,0,geometry.components==2?VK_FORMAT_R32G32_SFLOAT:
+            geometry.components==3?VK_FORMAT_R32G32B32_SFLOAT:VK_FORMAT_R32G32B32A32_SFLOAT,geometry.offset};
+        if(geometry.components){
+            vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=1;
+            vi.pVertexBindingDescriptions=&binding;vi.pVertexAttributeDescriptions=&attr;
+        }
         VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
         vp.viewportCount=vp.scissorCount=1;
         VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
@@ -195,7 +243,14 @@ struct Renderer {
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
         VkPipelineColorBlendAttachmentState blend{};
-        blend.colorWriteMask=15;
+        rs.cullMode=geometry.cull;rs.frontFace=VkFrontFace(geometry.front);
+        blend.colorWriteMask=geometry.topology?geometry.mask:15;
+        if(geometry.blend){
+            blend.blendEnable=VK_TRUE;
+            blend.srcColorBlendFactor=geometry.blend==1?VK_BLEND_FACTOR_SRC_ALPHA:VK_BLEND_FACTOR_ONE;
+            blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
+            blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        }
         VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
         cb.attachmentCount=1; cb.pAttachments=&blend;
         VkDynamicState states[]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
@@ -208,6 +263,7 @@ struct Renderer {
     }
     VkResult replay(const Batch& b,u32 bytes){
         if(!valid(b,bytes,w,h))return VK_ERROR_FEATURE_NOT_PRESENT;
+        for(u32 i=0;i<b.count;i++)if(!inBounds(b.ops[i]))return VK_ERROR_FEATURE_NOT_PRESENT;
         CHECK(vkResetCommandPool(dev,pool,0));
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         CHECK(vkBeginCommandBuffer(cmd,&begin));
@@ -225,6 +281,8 @@ struct Renderer {
             }
             case Bind:
                 vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+                if(geometry.components){VkDeviceSize offset=0;vkCmdBindVertexBuffers(cmd,0,1,&mesh,&offset);}
+                if(geometry.indices)vkCmdBindIndexBuffer(cmd,mesh,geometry.vertices,VK_INDEX_TYPE_UINT32);
                 if(textures[0].setCount)vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,textures[0].setCount,textures[0].sets,0,nullptr);
                 break;
             case Viewport:{
@@ -236,7 +294,8 @@ struct Renderer {
                 vkCmdSetScissor(cmd,0,1,&r);break;
             }
             case Push:vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,64,d);break;
-            case Draw:vkCmdDraw(cmd,d[0],d[1],d[2],d[3]);break;
+            case DrawIndexed:vkCmdDrawIndexed(cmd,d[0],d[1],d[2],int32_t(d[4]),d[3]);break;
+            case DrawArrays:case Draw:vkCmdDraw(cmd,d[0],d[1],d[2],d[3]);break;
             case End:vkCmdEndRenderPass(cmd);break;
             }
         }
@@ -268,7 +327,7 @@ static void serve(int s,Renderer& r){
         if(n<0 && errno==EINTR)continue;
         if(n<=0)return;
         int32_t status=VK_ERROR_FEATURE_NOT_PRESENT;
-        if(n>=4 && (packet.magic==TextureMagic||packet.magic==DualMagic))status=r.upload(packet,u32(n));
+        if(n>=4 && (packet.magic==TextureMagic||packet.magic==DualMagic||packet.magic==ProgramMagic))status=r.upload(packet,u32(n));
         else if(n>=16 && n<=ssize_t(sizeof(Batch))){
             Batch b;
             memcpy(&b,&packet,n);

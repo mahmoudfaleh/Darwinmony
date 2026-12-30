@@ -39,9 +39,11 @@ static VkResult releaseNative(VkQueue,u32 n,const VkSemaphore* sem,VkImage image
 }
 struct Command {
     Context ctx;
+    DrawState state{};
     Target* target=nullptr;
     Command* next=nullptr;
 };
+#include "malevk-pipeline.h"
 struct Pool { Command* first=nullptr; };
 static VkResult pool(VkDevice,const VkCommandPoolCreateInfo* ci,const VkAllocationCallbacks* cb,VkCommandPool* out){
     if(cb||ci->pNext||ci->queueFamilyIndex||ci->flags&~3u)return VK_ERROR_FEATURE_NOT_PRESENT;
@@ -130,7 +132,7 @@ static VkResult submit(VkQueue queue,u32 n,const VkSubmitInfo* batches,VkFence f
         for(u32 i=0;i<b.commandBufferCount;i++){
             auto c=(Command*)b.pCommandBuffers[i];
             if(c->ctx.state!=Context::Executable||!c->target)return VK_ERROR_FEATURE_NOT_PRESENT;
-            auto r=c->target->render(c->ctx.recorder);
+            auto r=c->target->render(c->ctx.recorder,c->state);
             if(r)return r;
         }
         for(u32 i=0;i<b.signalSemaphoreCount;i++)signal(b.pSignalSemaphores[i],VK_NULL_HANDLE);

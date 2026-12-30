@@ -1,6 +1,7 @@
 #include <vulkan/vulkan.h>
 #include <cassert>
 #include <cstdio>
+#include "malevk-mesh.h"
 
 int main(){
     const char* inst[]={"VK_KHR_surface","VK_EXT_headless_surface","VK_KHR_get_physical_device_properties2"};
@@ -69,6 +70,8 @@ int main(){
     VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VkFence f;
     assert(!vkCreateFence(d,&fi,nullptr,&f));
+    {
+    MeshTest mesh(d,pass,vkGetDeviceProcAddr);
     for(unsigned frame=0;frame<32;frame++){
         uint32_t index;
         assert(!vkAcquireNextImageKHR(d,chain,UINT64_MAX,acquired,VK_NULL_HANDLE,&index));
@@ -86,6 +89,7 @@ int main(){
         VkClearValue color{};color.color.float32[frame%3]=1;color.color.float32[3]=1;
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,nullptr,pass,target,{{0,0},sc.imageExtent},1,&color};
         vkCmdBeginRenderPass(cmd,&bi,VK_SUBPASS_CONTENTS_INLINE);
+        if(frame%2)mesh.draw(cmd);
         vkCmdEndRenderPass(cmd);
         assert(!vkEndCommandBuffer(cmd));
         VkPipelineStageFlags stage=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -101,6 +105,7 @@ int main(){
         vkDestroyFramebuffer(d,target,nullptr);
         vkDestroyImageView(d,view,nullptr);
     }
+    }
     sc.oldSwapchain=chain;
     assert(!vkCreateSwapchainKHR(d,&sc,nullptr,&chain));
     assert(vkAcquireNextImageKHR(d,sc.oldSwapchain,0,acquired,VK_NULL_HANDLE,&n)==VK_ERROR_OUT_OF_DATE_KHR);
@@ -110,5 +115,5 @@ int main(){
     vkDestroyFence(d,f,nullptr);vkDestroyCommandPool(d,pool,nullptr);
     vkDestroyRenderPass(d,pass,nullptr);vkDestroyDevice(d,nullptr);
     vkDestroySurfaceKHR(instance,surface,nullptr);vkDestroyInstance(instance,nullptr);
-    puts("System loader: 32 headless KHR clear/present cycles, sync and recreation passed");
+    puts("System loader: 32 headless KHR clear/draw/present cycles, sync and recreation passed");
 }

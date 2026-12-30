@@ -149,17 +149,67 @@ static VkResult waitFd(int fd){
     close(fd);
     return r>0&&(p.revents&POLLIN)?VK_SUCCESS:VK_ERROR_DEVICE_LOST;
 }
+using namespace malevk;
+struct Program {
+    Geometry geo;
+    u32 vs,fs;
+    u8 code[8*MaxShaderWords];
+    VkViewport view;
+    VkRect2D clip;
+    bool dynamicView,dynamicClip;
+};
+struct Buffer {u32 size,usage;u8* data;};
+struct DrawState {
+    Program* program;
+    bool used,indexed,hasView,hasClip;
+    VkViewport view;
+    VkRect2D clip;
+    u8 *vertex,*indices;
+    u32 vertexBytes,indexSize,count;
+    VkResult sendProgram(int socket)const{
+        auto p=program;
+        auto geo=p->geo;
+        if(geo.components)geo.vertices=vertexBytes;
+        if(indexed)geo.indices=count*4;
+        if(!geo.valid()||sizeof(geo)+geo.vertices+geo.indices>2*MaxPixels*4)return VK_ERROR_FEATURE_NOT_PRESENT;
+        auto packet=(Upload*)malloc(sizeof(Upload));
+        if(!packet)return VK_ERROR_OUT_OF_HOST_MEMORY;
+        packet->magic=ProgramMagic;packet->width=sizeof(geo)+geo.vertices+geo.indices;packet->height=0;
+        packet->vsBytes=p->vs;packet->fsBytes=p->fs;
+        memcpy(packet->data,p->code,p->vs+p->fs);
+        auto ptr=(u8*)packet->data+p->vs+p->fs;
+        memcpy(ptr,&geo,sizeof geo);ptr+=sizeof geo;
+        if(geo.vertices)memcpy(ptr,vertex,geo.vertices);
+        if(indexed)for(u32 i=0;i<count;i++){
+            u32 value=0;
+            memcpy(&value,indices+i*indexSize,indexSize);
+            memcpy(ptr+geo.vertices+i*4,&value,4);
+        }
+        auto bytes=packet->bytes();
+        ssize_t n;
+        do n=send(socket,packet,bytes,MSG_NOSIGNAL);while(n<0&&errno==EINTR);
+        free(packet);
+        if(n!=bytes)return VK_ERROR_DEVICE_LOST;
+        int32_t status;
+        do n=recv(socket,&status,sizeof status,MSG_TRUNC);while(n<0&&errno==EINTR);
+        return n==sizeof status?VkResult(status):VK_ERROR_DEVICE_LOST;
+    }
+};
 struct Target {
     u32 w{},h{};
     int fd=-1;
     void* buffer{};
     bool acquired=false;
-    VkResult render(malevk::Recorder& rec){
+    VkResult render(malevk::Recorder& rec,const DrawState& draws){
         if(!acquired)return VK_ERROR_OUT_OF_DATE_KHR;
         if(fd<0)return VK_SUCCESS; // Headless presentation discards pixels.
         malevk::Session session;
         auto r=session.open(fd);
         if(r){trace("error: renderer connection or buffer import");return r;}
+        if(draws.used){
+            r=draws.sendProgram(session.s);
+            if(r){trace("error: shader or geometry upload");return r;}
+        }
         r=rec.submit(session.s);
         if(r)trace("error: queue submission");
         return r;

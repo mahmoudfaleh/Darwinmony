@@ -9,7 +9,7 @@ namespace malevk {
 struct ShaderLayout {
     struct Slot {u32 set,binding,stages;};
     Slot slots[2]{};
-    u32 count=0,sets=0;
+    u32 count=0,sets=0,components=0;
     u32 varyings[16]{};
     bool add(u32 set,u32 binding,u32 stage){
         if(set>=4 || binding>=1024)return false;
@@ -113,7 +113,7 @@ struct ShaderLayout {
                     if(fragment && p[3]==3){ok=!loc&&type.kind==14;color=ok;}
                     else if(fragment)ok=varyings[loc]==type.kind;
                     else if(p[3]==3)varyings[loc]=type.kind;
-                    else ok=false; // no vertex buffers yet
+                    else ok=!loc&&components&&type.kind==10+components;
                     break;
                 }
                 case 6:case 7:break;
@@ -131,7 +131,13 @@ struct ShaderLayout {
     }
     bool reflect(const Upload& u,u32 bytes){
         *this={};
-        return u.valid(bytes) && stage(u.data,u.vsBytes/4,false) &&
+        if(!u.valid(bytes))return false;
+        if(u.magic==ProgramMagic){
+            Geometry g;
+            memcpy(&g,u.data+(u.vsBytes+u.fsBytes)/4,sizeof g);
+            components=g.components;
+        }
+        return stage(u.data,u.vsBytes/4,false) &&
             stage(u.data+u.vsBytes/4,u.fsBytes/4,true) && count==u.count();
     }
 };

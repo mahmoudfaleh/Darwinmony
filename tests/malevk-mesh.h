@@ -1,0 +1,117 @@
+#include <cstring>
+static const uint32_t meshFragment[]={
+#include "../native/malevk/flat.frag.inc"
+};
+static const uint32_t meshVertex[]={
+#include "../native/malevk/mesh.vert.inc"
+};
+struct MeshTest {
+    PFN_vkDestroyPipeline callDestroyPipeline;
+    PFN_vkDestroyPipelineLayout callDestroyPipelineLayout;
+    PFN_vkDestroyBuffer callDestroyBuffer;
+    PFN_vkCreateBuffer callCreateBuffer;
+    PFN_vkCmdBindPipeline callCmdBindPipeline;
+    PFN_vkCmdBindVertexBuffers callCmdBindVertexBuffers;
+    PFN_vkCmdBindIndexBuffer callCmdBindIndexBuffer;
+    PFN_vkBindBufferMemory callBindBufferMemory;
+    PFN_vkCreateGraphicsPipelines callCreateGraphicsPipelines;
+    PFN_vkCmdPushConstants callCmdPushConstants;
+    PFN_vkDestroyShaderModule callDestroyShaderModule;
+    PFN_vkCmdDrawIndexed callCmdDrawIndexed;
+    PFN_vkCreatePipelineLayout callCreatePipelineLayout;
+    PFN_vkCmdDraw callCmdDraw;
+    PFN_vkAllocateMemory callAllocateMemory;
+    PFN_vkCreateShaderModule callCreateShaderModule;
+    PFN_vkUnmapMemory callUnmapMemory;
+    PFN_vkFreeMemory callFreeMemory;
+    PFN_vkMapMemory callMapMemory;
+    VkDevice d;
+    VkPipeline pipeline;
+    VkPipelineLayout layout;
+    VkBuffer buffer;
+    VkDeviceMemory memory;
+    explicit MeshTest(VkDevice device,VkRenderPass pass,PFN_vkGetDeviceProcAddr get):d(device){
+#define LOAD(n) call##n=(PFN_vk##n)get(d,"vk" #n);assert(call##n);
+        LOAD(DestroyPipeline)
+        LOAD(DestroyPipelineLayout)
+        LOAD(DestroyBuffer)
+        LOAD(CreateBuffer)
+        LOAD(CmdBindPipeline)
+        LOAD(CmdBindVertexBuffers)
+        LOAD(CmdBindIndexBuffer)
+        LOAD(BindBufferMemory)
+        LOAD(CreateGraphicsPipelines)
+        LOAD(CmdPushConstants)
+        LOAD(DestroyShaderModule)
+        LOAD(CmdDrawIndexed)
+        LOAD(CreatePipelineLayout)
+        LOAD(CmdDraw)
+        LOAD(AllocateMemory)
+        LOAD(CreateShaderModule)
+        LOAD(UnmapMemory)
+        LOAD(FreeMemory)
+        LOAD(MapMemory)
+#undef LOAD
+        VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        VkShaderModule modules[2];
+        sm.codeSize=sizeof(meshVertex);sm.pCode=meshVertex;
+        assert(!callCreateShaderModule(d,&sm,nullptr,&modules[0]));
+        sm.codeSize=sizeof(meshFragment);sm.pCode=meshFragment;
+        assert(!callCreateShaderModule(d,&sm,nullptr,&modules[1]));
+        VkPipelineShaderStageCreateInfo stages[2]={
+            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,modules[0],"main"},
+            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,modules[1],"main"}};
+        VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT,0,16};
+        VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,nullptr,0,0,nullptr,1,&range};
+        assert(!callCreatePipelineLayout(d,&lc,nullptr,&layout));
+        VkVertexInputBindingDescription binding{0,8,VK_VERTEX_INPUT_RATE_VERTEX};
+        VkVertexInputAttributeDescription attr{0,0,VK_FORMAT_R32G32_SFLOAT,0};
+        VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,nullptr,0,1,&binding,1,&attr};
+        VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+        ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+        VkViewport view{0,0,256,128,0,1};
+        VkRect2D clip{{0,0},{256,128}};
+        VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,nullptr,0,1,&view,1,&clip};
+        VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        rs.lineWidth=1;
+        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineColorBlendAttachmentState blend{};blend.colorWriteMask=15;
+        VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+        cb.attachmentCount=1;cb.pAttachments=&blend;
+        VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        ci.stageCount=2;ci.pStages=stages;ci.pVertexInputState=&vi;ci.pInputAssemblyState=&ia;
+        ci.pViewportState=&vp;ci.pRasterizationState=&rs;ci.pMultisampleState=&ms;
+        ci.pColorBlendState=&cb;ci.layout=layout;ci.renderPass=pass;
+        assert(!callCreateGraphicsPipelines(d,nullptr,1,&ci,nullptr,&pipeline));
+        for(auto module:modules)callDestroyShaderModule(d,module,nullptr);
+        VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bc.size=64;bc.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        assert(!callCreateBuffer(d,&bc,nullptr,&buffer));
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,64,0};
+        assert(!callAllocateMemory(d,&ai,nullptr,&memory));
+        assert(!callBindBufferMemory(d,buffer,memory,0));
+        void* bytes;
+        assert(!callMapMemory(d,memory,0,64,0,&bytes));
+        uint16_t indices[]={7,0,1,2,3};
+        float vertices[]={0,0,-1,-1,1,-1,-1,1,1,1};
+        memcpy(bytes,indices,sizeof indices);
+        memcpy((uint8_t*)bytes+16,vertices,sizeof vertices);
+        callUnmapMemory(d,memory);
+    }
+    void draw(VkCommandBuffer cmd){
+        VkDeviceSize off=16;
+        callCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+        callCmdBindVertexBuffers(cmd,0,1,&buffer,&off);
+        callCmdBindIndexBuffer(cmd,buffer,0,VK_INDEX_TYPE_UINT16);
+        float red[]={1,0,0,1},green[]={0,1,0,1};
+        callCmdPushConstants(cmd,layout,1,0,16,red);
+        callCmdDraw(cmd,4,2,1,3);
+        callCmdPushConstants(cmd,layout,1,0,16,green);
+        callCmdDrawIndexed(cmd,4,2,1,1,3);
+    }
+    ~MeshTest(){
+        callDestroyPipeline(d,pipeline,nullptr);callDestroyPipelineLayout(d,layout,nullptr);
+        callDestroyBuffer(d,buffer,nullptr);callFreeMemory(d,memory,nullptr);
+    }
+};

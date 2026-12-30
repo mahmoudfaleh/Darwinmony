@@ -1,0 +1,168 @@
+// Included inside wsi after Command. Pipelines own copies of shader code.
+// Buffer bytes are read at submit time so mapped writes after recording work.
+static VkResult createBuffer(VkDevice,const VkBufferCreateInfo* ci,const VkAllocationCallbacks* cb,VkBuffer* out){
+    if(cb||ci->pNext||ci->flags||!ci->size||ci->size>65536||
+       ci->sharingMode!=VK_SHARING_MODE_EXCLUSIVE||
+       ci->usage&~(VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT))
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    *out=VkBuffer(new Buffer{u32(ci->size),ci->usage});
+    return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+static void destroyBuffer(VkDevice,VkBuffer b,const VkAllocationCallbacks*){delete (Buffer*)b;}
+static void bufferRequirements(VkDevice,VkBuffer b,VkMemoryRequirements* r){
+    *r={((Buffer*)b)->size,4,1};
+}
+static VkResult bindMemory(VkDevice d,VkBuffer handle,VkDeviceMemory mem,VkDeviceSize off){
+    auto g=guest(d);auto b=(Buffer*)handle;
+    auto m=g->find(g->memory,u64(mem));
+    if(!m||b->data||off%4||off>m->size||b->size>m->size-off)return VK_ERROR_INITIALIZATION_FAILED;
+    b->data=(u8*)m->data+off;
+    return VK_SUCCESS;
+}
+static VkResult layout(VkDevice,const VkPipelineLayoutCreateInfo* ci,const VkAllocationCallbacks* cb,VkPipelineLayout* out){
+    if(cb||ci->pNext||ci->flags||ci->setLayoutCount)return VK_ERROR_FEATURE_NOT_PRESENT;
+    for(u32 i=0;i<ci->pushConstantRangeCount;i++){
+        auto r=ci->pPushConstantRanges[i];
+        if(r.offset>=64||r.size>64-r.offset||r.stageFlags&~17u)return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+    *out=VkPipelineLayout(new u32(1));
+    return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+static void destroyLayout(VkDevice,VkPipelineLayout l,const VkAllocationCallbacks*){delete (u32*)l;}
+static VkResult build(Guest* g,const VkGraphicsPipelineCreateInfo& ci,Program& p){
+    auto v=ci.pVertexInputState;auto a=ci.pInputAssemblyState;
+    auto r=ci.pRasterizationState;auto m=ci.pMultisampleState;
+    auto b=ci.pColorBlendState;auto w=ci.pViewportState;
+    if(ci.flags||ci.pNext||ci.stageCount!=2||!ci.renderPass||ci.subpass||!ci.layout||
+       !v||!a||!r||!m||!b||!w||a->primitiveRestartEnable||r->depthClampEnable||
+       r->rasterizerDiscardEnable||r->polygonMode||r->depthBiasEnable||r->lineWidth!=1||
+       m->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT||m->sampleShadingEnable||
+       m->alphaToCoverageEnable||m->alphaToOneEnable||(m->pSampleMask&&!(m->pSampleMask[0]&1))||
+       b->attachmentCount!=1||b->logicOpEnable||w->viewportCount!=1||w->scissorCount!=1||
+       v->pNext||a->pNext||r->pNext||m->pNext||b->pNext||w->pNext)
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto& geo=p.geo;
+    auto blend=*b->pAttachments;
+    geo.topology=a->topology;geo.cull=r->cullMode;geo.front=r->frontFace;geo.mask=blend.colorWriteMask;
+    if(blend.blendEnable){
+        if(blend.colorBlendOp||blend.alphaBlendOp||blend.srcAlphaBlendFactor!=VK_BLEND_FACTOR_ONE||
+           blend.dstColorBlendFactor!=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA||
+           blend.dstAlphaBlendFactor!=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)return VK_ERROR_FEATURE_NOT_PRESENT;
+        if(blend.srcColorBlendFactor==VK_BLEND_FACTOR_SRC_ALPHA)geo.blend=1;
+        else if(blend.srcColorBlendFactor==VK_BLEND_FACTOR_ONE)geo.blend=2;
+        else return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+    if(v->vertexBindingDescriptionCount||v->vertexAttributeDescriptionCount){
+        if(v->vertexBindingDescriptionCount!=1||v->vertexAttributeDescriptionCount!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
+        auto attr=*v->pVertexAttributeDescriptions;auto binding=*v->pVertexBindingDescriptions;
+        if(attr.location||attr.binding||binding.binding||binding.inputRate)return VK_ERROR_FEATURE_NOT_PRESENT;
+        geo.components=attr.format==VK_FORMAT_R32G32_SFLOAT?2:attr.format==VK_FORMAT_R32G32B32_SFLOAT?3:
+                       attr.format==VK_FORMAT_R32G32B32A32_SFLOAT?4:0;
+        if(!geo.components)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        geo.stride=binding.stride;geo.offset=attr.offset;
+    }
+    if(!geo.valid())return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(auto dyn=ci.pDynamicState)for(u32 j=0;j<dyn->dynamicStateCount;j++){
+        if(dyn->pDynamicStates[j]==VK_DYNAMIC_STATE_VIEWPORT)p.dynamicView=true;
+        else if(dyn->pDynamicStates[j]==VK_DYNAMIC_STATE_SCISSOR)p.dynamicClip=true;
+        else return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+    if(!p.dynamicView){if(!w->pViewports)return VK_ERROR_FEATURE_NOT_PRESENT;p.view=*w->pViewports;}
+    if(!p.dynamicClip){if(!w->pScissors)return VK_ERROR_FEATURE_NOT_PRESENT;p.clip=*w->pScissors;}
+    Slot* stages[2]{};
+    for(u32 j=0;j<2;j++){
+        auto& s=ci.pStages[j];
+        if(s.flags||s.pNext||s.pSpecializationInfo||strcmp(s.pName,"main")||
+           (s.stage!=VK_SHADER_STAGE_VERTEX_BIT&&s.stage!=VK_SHADER_STAGE_FRAGMENT_BIT))
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        stages[s.stage==VK_SHADER_STAGE_FRAGMENT_BIT]=g->find(g->modules,u64(s.module));
+    }
+    if(!stages[0]||!stages[1])return VK_ERROR_FEATURE_NOT_PRESENT;
+    p.vs=stages[0]->size;p.fs=stages[1]->size;
+    memcpy(p.code,stages[0]->data,p.vs);
+    memcpy(p.code+p.vs,stages[1]->data,p.fs);
+    return VK_SUCCESS;
+}
+static VkResult pipelines(VkDevice d,VkPipelineCache cache,u32 n,const VkGraphicsPipelineCreateInfo* ci,
+                          const VkAllocationCallbacks* cb,VkPipeline* out){
+    memset(out,0,n*sizeof(*out));
+    if(cache||cb)return VK_ERROR_FEATURE_NOT_PRESENT;
+    for(u32 i=0;i<n;i++){
+        auto p=new Program{};
+        if(!p)return VK_ERROR_OUT_OF_HOST_MEMORY;
+        auto r=build(guest(d),ci[i],*p);
+        if(r){delete p;trace("error: unsupported pipeline state");return r;}
+        out[i]=VkPipeline(p);
+    }
+    return VK_SUCCESS;
+}
+static void destroyPipeline(VkDevice,VkPipeline p,const VkAllocationCallbacks*){delete (Program*)p;}
+static VkResult begin(VkCommandBuffer cmd,const VkCommandBufferBeginInfo* ci){
+    if(Context::from(cmd).socket<0)((Command*)cmd)->state={};
+    return Context::begin(cmd,ci);
+}
+static void bindPipeline(VkCommandBuffer cmd,VkPipelineBindPoint point,VkPipeline pipeline){
+    auto& ctx=Context::from(cmd);
+    if(ctx.socket>=0)return Context::bind(cmd,point,pipeline);
+    auto& s=((Command*)cmd)->state;
+    if(point!=VK_PIPELINE_BIND_POINT_GRAPHICS||!pipeline||(s.used&&s.program!=(Program*)pipeline))
+        ctx.recorder.bad=true;
+    else s.program=(Program*)pipeline;
+}
+static void bindVertices(VkCommandBuffer cmd,u32 first,u32 n,const VkBuffer* buffers,const VkDeviceSize* offsets){
+    auto c=(Command*)cmd;auto& s=c->state;
+    auto b=(Buffer*)buffers[0];
+    if(first||n!=1||!b||!(b->usage&VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)||!b->data||
+       *offsets>=b->size||*offsets%4||s.used){c->ctx.recorder.bad=true;return;}
+    s.vertex=b->data+*offsets;s.vertexBytes=b->size-*offsets;
+}
+static void bindIndices(VkCommandBuffer cmd,VkBuffer buffer,VkDeviceSize off,VkIndexType type){
+    auto c=(Command*)cmd;auto& s=c->state;auto b=(Buffer*)buffer;
+    u32 size=type==VK_INDEX_TYPE_UINT16?2:type==VK_INDEX_TYPE_UINT32?4:0;
+    if(!size||!b||!(b->usage&VK_BUFFER_USAGE_INDEX_BUFFER_BIT)||!b->data||
+       off>=b->size||off%size||s.indexed){c->ctx.recorder.bad=true;return;}
+    s.indices=b->data+off;s.indexSize=size;s.count=(b->size-off)/size;
+}
+static void constants(VkCommandBuffer cmd,VkPipelineLayout layout,VkShaderStageFlags flags,u32 off,u32 bytes,const void* data){
+    auto& x=Context::from(cmd);
+    if(x.socket>=0)return Context::push(cmd,layout,flags,off,bytes,data);
+    if(!flags||(flags&~17u)||off%4||bytes%4||off>=64||bytes>64-off){x.recorder.bad=true;return;}
+    memcpy(x.constants+off/4,data,bytes);
+}
+static void viewport(VkCommandBuffer cmd,u32 first,u32 n,const VkViewport* v){
+    auto& x=Context::from(cmd);
+    if(x.socket>=0)return Context::viewport(cmd,first,n,v);
+    if(first||n!=1||!v){x.recorder.bad=true;return;}
+    auto& s=((Command*)cmd)->state;
+    s.view=*v;s.hasView=true;
+}
+static void scissor(VkCommandBuffer cmd,u32 first,u32 n,const VkRect2D* r){
+    auto& x=Context::from(cmd);
+    if(x.socket>=0)return Context::scissor(cmd,first,n,r);
+    if(first||n!=1||!r){x.recorder.bad=true;return;}
+    auto& s=((Command*)cmd)->state;
+    s.clip=*r;s.hasClip=true;
+}
+static void record(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 base,int vertexOffset,bool indexed){
+    auto c=(Command*)cmd;auto& x=c->ctx;auto& s=c->state;
+    if(!count||!instances)return;
+    auto p=s.program;
+    if(x.state!=Context::Inside||!p||(p->geo.components&&!s.vertex)||
+       (indexed&&(!s.indices||first>s.count||count>s.count-first))){x.recorder.bad=true;return;}
+    s.used=true;s.indexed|=indexed;
+    auto& rec=x.recorder;
+    rec.bind(1);
+    if((p->dynamicView&&!s.hasView)||(p->dynamicClip&&!s.hasClip)){rec.bad=true;return;}
+    rec.viewport(p->dynamicView?s.view:p->view);
+    rec.scissor(p->dynamicClip?s.clip:p->clip);
+    rec.emit(Push,x.constants,64);
+    u32 args[]={count,instances,first,base,u32(vertexOffset)};
+    rec.emit(indexed?DrawIndexed:DrawArrays,args,sizeof args);
+}
+static void draw(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 base){
+    if(Context::from(cmd).socket>=0)return Context::draw(cmd,count,instances,first,base);
+    record(cmd,count,instances,first,base,0,false);
+}
+static void indexed(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,int32_t offset,u32 base){
+    record(cmd,count,instances,first,base,offset,true);
+}

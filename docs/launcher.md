@@ -13,6 +13,9 @@ diagnostic and keeps its own downloads, containers and settings.
    firmware separately. Start the container and keep the startup log if it
    stops or the screen stays blank. Remove personal information before sharing.
 
+See [build 10](malevk-v10.md) for the pipeline update, offscreen GLES and
+the new **Logs → GPU driver** startup check.
+
 ## What is tested
 
 On the LRT-W09 running HarmonyOS 4.3, the V7 report confirmed guest process

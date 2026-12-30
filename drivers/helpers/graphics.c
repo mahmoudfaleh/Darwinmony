@@ -1,0 +1,93 @@
+// Runs as a regular guest process after the display socket is listening.
+// Failures are diagnostic only. Never block init on an unsupported GPU call.
+#include <stdio.h>
+#include <dlfcn.h>
+#include <string.h>
+#include <vulkan/vulkan.h>
+static int discover(void){
+    void* lib=dlopen("libvulkan.so",RTLD_LOCAL|RTLD_NOW);
+    if(!lib)lib=dlopen("/system/lib64/ndk/libvulkan.so",RTLD_LOCAL|RTLD_NOW);
+    if(!lib){fprintf(stderr,"Vulkan loader unavailable: %s\n",dlerror());return 1;}
+    PFN_vkGetInstanceProcAddr get=(PFN_vkGetInstanceProcAddr)dlsym(lib,"vkGetInstanceProcAddr");
+    if(!get)return 2;
+    PFN_vkCreateInstance make=(PFN_vkCreateInstance)get(NULL,"vkCreateInstance");
+    if(!make)return 3;
+    VkInstanceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    VkInstance i=NULL;
+    VkResult r=make(&ci,NULL,&i);
+    if(r){fprintf(stderr,"vkCreateInstance returned %d\n",r);return 4;}
+    PFN_vkEnumeratePhysicalDevices devices=(PFN_vkEnumeratePhysicalDevices)get(i,"vkEnumeratePhysicalDevices");
+    PFN_vkGetPhysicalDeviceProperties props=(PFN_vkGetPhysicalDeviceProperties)get(i,"vkGetPhysicalDeviceProperties");
+    PFN_vkDestroyInstance destroy=(PFN_vkDestroyInstance)get(i,"vkDestroyInstance");
+    if(!devices||!props||!destroy)return 5;
+    VkPhysicalDevice gpu;
+    uint32_t count=1;
+    int status=6;
+    if(devices(i,&count,&gpu)>=0&&count){
+        VkPhysicalDeviceProperties p={0};props(gpu,&p);
+        fprintf(stderr,"Vulkan guest device: %.255s\n",p.deviceName);
+        status=strcmp(p.deviceName,"Malemony display bridge")?7:0;
+    }
+    destroy(i,NULL);
+    return status;
+}
+int check_gles(const char* path){
+    void* lib=dlopen(path,RTLD_LOCAL|RTLD_NOW);
+    if(!lib){fprintf(stderr,"GLES bridge unavailable: %s\n",dlerror());return 1;}
+#define F(T,N,...) T (*N)(__VA_ARGS__)=dlsym(lib,#N); if(!N){fprintf(stderr,"Missing " #N "\n");return 2;}
+    typedef unsigned U;
+    F(int,maleglesOpen,U,U)
+    F(void,maleglesClose,void)
+    F(U,glCreateShader,U)
+    F(void,glShaderSource,U,int,const char*const*,const int*)
+    F(void,glCompileShader,U)
+    F(void,glGetShaderiv,U,U,int*)
+    F(U,glCreateProgram,void)
+    F(void,glAttachShader,U,U)
+    F(void,glBindAttribLocation,U,U,const char*)
+    F(void,glLinkProgram,U)
+    F(void,glGetProgramiv,U,U,int*)
+    F(void,glUseProgram,U)
+    F(void,glVertexAttribPointer,U,int,U,unsigned char,int,const void*)
+    F(void,glEnableVertexAttribArray,U)
+    F(void,glClearColor,float,float,float,float)
+    F(void,glClear,U)
+    F(void,glDrawArrays,U,int,int)
+    F(void,glReadPixels,int,int,int,int,U,U,void*)
+    F(U,glGetError,void)
+    if(!maleglesOpen(32,32))return 3;
+    int result=4,ok=0;
+    U program=glCreateProgram();
+    const char* src[]={"attribute vec2 pos;void main(){gl_Position=vec4(pos,0.,1.);}",
+                       "precision mediump float;void main(){gl_FragColor=vec4(0.,1.,0.,1.);}"};
+    for(int i=0;i<2;i++){
+        U s=glCreateShader(i?0x8b30:0x8b31);
+        glShaderSource(s,1,&src[i],NULL);glCompileShader(s);
+        glGetShaderiv(s,0x8b81,&ok);if(!ok)goto end;
+        glAttachShader(program,s);
+    }
+    glBindAttribLocation(program,0,"pos");glLinkProgram(program);
+    glGetProgramiv(program,0x8b82,&ok);
+    if(!ok){result=5;goto end;}
+    glUseProgram(program);
+    float points[]={-1,-1,1,-1,-1,1};
+    glVertexAttribPointer(0,2,0x1406,0,0,points);glEnableVertexAttribArray(0);
+    glClearColor(1,0,0,1);glClear(0x4000);glDrawArrays(4,0,3);
+    unsigned char pixels[32*32*4]={0};
+    glReadPixels(0,0,32,32,0x1908,0x1401,pixels);
+    result=glGetError()||memcmp(pixels+4*132,"\0\xff\0\xff",4)||
+           memcmp(pixels+4*924,"\xff\0\0\xff",4)?6:0;
+end:
+    maleglesClose();
+    return result;
+}
+#ifndef TEST_GLES
+int main(void){
+    fprintf(stderr,"Malemony guest runtime started\n");
+    int g=check_gles("/vendor/lib64/passthrough/libmalegles.so");
+    fprintf(stderr,"GLES shader draw and readback: %s (%d)\n",g?"failed":"passed",g);
+    int v=discover();
+    fprintf(stderr,"Firmware Vulkan discovery: %s (%d)\n",v?"failed":"passed",v);
+    return v||g;
+}
+#endif

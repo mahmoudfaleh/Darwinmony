@@ -196,6 +196,15 @@ static void*serve(void*p){ int s=(int)(long)p; DMsg*m=new DMsg; Snd*snd=nullptr;
     }
     for(int i=0;i<n;i++)close(fds[i]);
     break;
+  } else if(m->type==D_MALEMONY_GLES){
+    if(!n&&!access("/dev/hvgr0",6)){
+      void*lib=dlopen("libmalemony.so",2);
+      auto run=lib?(void(*)(int,u32,u32))dlsym(lib,"malemony_gles"):nullptr;
+      if(run)run(s,m->w,m->h);
+      if(lib)dlclose(lib);
+    }
+    for(int i=0;i<n;i++)close(fds[i]);
+    break;
   } else if(m->type==D_MALEMONY){
     for(int i=0;i<n;i++)close(fds[i]);
     if(!access("/dev/hvgr0",6)){

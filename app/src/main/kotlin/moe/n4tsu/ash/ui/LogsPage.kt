@@ -24,7 +24,7 @@ import java.io.*
 
 private const val MOST = 5000
 private class Source(val key: String, val name: Int, val file: String, val live: Boolean = false)
-private val sources = listOf(Source("hilog", R.string.log_harmonyos, "hilog.log", true), Source("kmsg", R.string.kernel, "kmsg"), Source("init", R.string.log_init, "init.log"), Source("runtime", R.string.runtime, "rt.log"), Source("helper", R.string.helper, "d.log"), Source("app", R.string.log_droidmony, "app.log", true), Source("crash", R.string.crashes, ""))
+private val sources = listOf(Source("hilog", R.string.log_harmonyos, "hilog.log", true), Source("kmsg", R.string.kernel, "kmsg"), Source("init", R.string.log_init, "init.log"), Source("runtime", R.string.runtime, "rt.log"), Source("graphics", R.string.area_gpu, "graphics.log"), Source("helper", R.string.helper, "d.log"), Source("app", R.string.log_droidmony, "app.log", true), Source("crash", R.string.crashes, ""))
 
 @Composable fun LogsPage(d: Device, back: () -> Unit) { val l = LocalLive.current; val c = LocalContext.current; val scope = rememberCoroutineScope(); val base = remember(d.id) { Store.folder(c, d.id) }
     var key by rememberSaveable { mutableStateOf("hilog") }; var ago by rememberSaveable { mutableIntStateOf(0) }; var past by remember { mutableStateOf(emptyList<Long>()) }; var busy by remember { mutableStateOf(false) }; val bar = remember { SnackbarHostState() }; var least by rememberSaveable { mutableStateOf(Level.DEBUG) }; var find by rememberSaveable { mutableStateOf("") }; var paused by remember { mutableStateOf(false) }; var menu by remember { mutableStateOf(false) }; var sure by remember { mutableStateOf(false) }

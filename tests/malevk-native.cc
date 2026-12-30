@@ -12,6 +12,7 @@ static int localConnect(){return dup(endpoint);}
 #undef vkGetDeviceProcAddr
 #undef d_connect
 #include "../native/malevk/render.cc"
+#include "malevk-mesh.h"
 
 int main(){
     using namespace wsi;
@@ -42,7 +43,8 @@ int main(){
     im.arrayLayers=im.mipLevels=1;im.samples=VK_SAMPLE_COUNT_1_BIT;im.usage=ci.imageUsage;
     VkImage imported;
     assert(!createImage(d,&im,nullptr,&imported));
-    for(int frame=0;frame<3;frame++){
+    MeshTest mesh(d,VkRenderPass(1),guestGetDeviceProcAddr);
+    for(int frame=0;frame<4;frame++){
         int pair[2];assert(!socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair));endpoint=pair[0];
         std::thread worker([&]{
             DMsg msg{};int fd=-1;
@@ -64,11 +66,24 @@ int main(){
         VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         rp.framebuffer=VkFramebuffer(frame<2?imgs[idx]:imported);
         rp.renderArea.extent=ci.imageExtent;rp.clearValueCount=1;rp.pClearValues=&clear;
-        beginPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);Context::endPass(cmd);assert(!Context::end(cmd));
+        beginPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
+        if(frame==3)mesh.draw(cmd);
+        Context::endPass(cmd);assert(!Context::end(cmd));
         VkSubmitInfo batch{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         batch.commandBufferCount=1;batch.pCommandBuffers=&cmd;
         assert(!submit(q,1,&batch,nullptr));
         close(endpoint);worker.join();close(pair[1]);
+        if(frame==3){
+            auto bad=c.ctx.recorder.b;
+            auto& op=bad.ops[bad.count-2];
+            assert(op.code==DrawIndexed);
+            op.data[2]=99;
+            assert(host.replay(bad,bad.bytes())==VK_ERROR_FEATURE_NOT_PRESENT);
+            op.data[2]=0; // first index is 7, outside this vertex buffer
+            assert(host.replay(bad,bad.bytes())==VK_ERROR_FEATURE_NOT_PRESENT);
+            op.data[1]=~0u;
+            assert(!valid(bad,bad.bytes(),256,128));
+        }
         if(frame<2){
             VkPresentInfoKHR info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,nullptr,0,nullptr,1,&chain,&idx};
             assert(!present(q,&info));
@@ -83,7 +98,7 @@ int main(){
         VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,nullptr,host.mem,0,VK_WHOLE_SIZE};
         assert(!vkInvalidateMappedMemoryRanges(host.dev,1,&range));
         auto px=(u8*)ptr+layout.offset+layout.rowPitch*64+128*4;
-        for(int j=0;j<4;j++)assert(px[j]==(j==frame||j==3?255:0));
+        for(int j=0;j<4;j++)assert(px[j]==(j==(frame==3?1:frame)||j==3?255:0));
         vkUnmapMemory(host.dev,host.mem);
     }
     destroyImage(d,imported,nullptr);
@@ -91,5 +106,5 @@ int main(){
     wsi::destroy(d,chain,nullptr); // abort an outstanding buffer
     destroySurface(nullptr,s,nullptr);
     close(target[0]);close(target[1]);
-    puts("Mock OHOS window and native-buffer paths: FD transfer and real Vulkan RGB readback passed");
+    puts("Mock OHOS window and native-buffer paths: FD transfer and real Vulkan RGB readback, indexed and instanced strip passed");
 }

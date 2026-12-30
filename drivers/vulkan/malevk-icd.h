@@ -45,6 +45,16 @@ static void VKAPI_CALL properties(VkPhysicalDevice handle,VkPhysicalDeviceProper
     out->limits.maxPushConstantsSize=sizeof(malevk::PushData);
     out->limits.maxPerStageDescriptorSamplers=2;
     out->limits.maxBoundDescriptorSets=4;
+    auto& l=out->limits;
+    l.maxVertexInputAttributes=l.maxVertexInputBindings=1;
+    l.maxVertexInputAttributeOffset=2040;l.maxVertexInputBindingStride=2048;
+    l.maxDrawIndexedIndexValue=0x7ffffffe;
+    l.maxColorAttachments=l.maxFragmentOutputAttachments=l.maxFramebufferLayers=1;
+    l.framebufferColorSampleCounts=VK_SAMPLE_COUNT_1_BIT;
+    l.maxViewports=1;l.maxViewportDimensions[0]=l.maxViewportDimensions[1]=16384;
+    l.viewportBoundsRange[1]=16384;l.lineWidthRange[0]=l.lineWidthRange[1]=1;
+    l.minMemoryMapAlignment=alignof(max_align_t);l.nonCoherentAtomSize=1;
+    l.bufferImageGranularity=1;
 }
 static void VKAPI_CALL queues(VkPhysicalDevice,u32* n,VkQueueFamilyProperties* out){
     if(out && !*n)return;
@@ -58,9 +68,12 @@ static void VKAPI_CALL memory(VkPhysicalDevice,VkPhysicalDeviceMemoryProperties*
 }
 static void VKAPI_CALL features(VkPhysicalDevice,VkPhysicalDeviceFeatures* p){*p={};}
 static void VKAPI_CALL formats(VkPhysicalDevice,VkFormat format,VkFormatProperties* p){
-    *p={};if(format==VK_FORMAT_R8G8B8A8_UNORM){
+    *p={};
+    if(format==VK_FORMAT_R32G32_SFLOAT||format==VK_FORMAT_R32G32B32_SFLOAT||
+       format==VK_FORMAT_R32G32B32A32_SFLOAT)p->bufferFeatures=VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
+    if(format==VK_FORMAT_R8G8B8A8_UNORM){
         p->linearTilingFeatures=VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
-        p->optimalTilingFeatures=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+        p->optimalTilingFeatures=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
     }
 }
 static VkResult VKAPI_CALL image(VkPhysicalDevice,VkFormat f,VkImageType t,VkImageTiling tiling,

@@ -19,6 +19,8 @@ names libhdi.z.so HDIDeviceManagerGet DevmgrLoadDevice
 names libutils.z.so _ZN4OHOS7RefBaseC2Ev _ZN4OHOS7RefBase12IncStrongRefEPKv
 
 # Guest Vulkan driver selected by the launcher on compatible Maleoon hosts.
+$F -c drivers/vulkan/malegles.cc -o $T/malegles.o
+$L -soname libmalegles.so --no-undefined $T/malegles.o $S/lib/libc.so -o $O/passthrough/libmalegles.so
 $F -DMALEVK_GUEST_LOG -c drivers/vulkan/malevk-guest.cc -o $T/malevk.o
 $L -soname libmalevk.so --no-undefined $T/malevk.o $S/lib/libc.so -o $O/passthrough/libmalevk.so
 cp drivers/vulkan/malevk_icd.json "$O/passthrough/malevk_icd.json"
@@ -48,8 +50,9 @@ $F -c drivers/camera/camera.cc -o $T/camera.o; $L -soname libdistributed_camera_
 
 # small programs: hdfload asks for the camera host at every start, msh_zone keeps time zone and battery, msh_follow the network
 printf '.text\n.globl _start\n_start: mov x29,#0\nmov x30,#0\nldr x1,[sp]\nadd x2,sp,#8\nadrp x0,main\nadd x0,x0,:lo12:main\nmov x3,#0\nmov x4,#0\nmov x5,#0\nbl __libc_start_main\n' > $T/start.s; clang -target aarch64-linux-musl -c $T/start.s -o $T/start.o
-program() { clang $H -O1 -fPIC -Wall -Wno-empty-body -c drivers/helpers/$1.c -o $T/$1.o; $LINK -pie -dynamic-linker /lib/ld-musl-aarch64.so.1 $T/start.o $T/$1.o $3 $S/lib/libc.so -o build/$2; }
+program() { clang $H -I$S/vulkan -O1 -fPIC -Wall -Wno-empty-body -c drivers/helpers/$1.c -o $T/$1.o; $LINK -pie -dynamic-linker /lib/ld-musl-aarch64.so.1 $T/start.o $T/$1.o $3 $S/lib/libc.so -o build/$2; }
 program hdfload hdfload $T/libhdi.z.so; program zone msh_zone; program follow msh_follow
+program graphics msh_graphics
 
 # the developer mode's switch, and what the firmware's own recovery program finds instead of a device
 clang $H -O1 -fPIC -fvisibility=hidden -Wall -c chip/teec.c -o $T/teec.o; $LINK -shared -z max-page-size=16384 -soname libteec.so --no-undefined $T/teec.o $S/lib/libc.so -o build/libteec.so

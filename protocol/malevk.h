@@ -5,7 +5,7 @@
 // One complete primary command buffer per SOCK_SEQPACKET record.
 // No pointers, native handles or driver-specific structures cross the wire.
 namespace malevk {
-enum Opcode : u32 { Begin=1, Bind, Viewport, Scissor, Push, Draw, End };
+enum Opcode : u32 { Begin=1, Bind, Viewport, Scissor, Push, Draw, End, DrawArrays, DrawIndexed };
 constexpr u32 Magic=0x314b564d, MaxOps=128;
 struct Op { u32 code; u32 data[16]; };
 struct Batch {
@@ -20,7 +20,7 @@ inline bool valid(const Batch& b,u32 bytes,u32 w,u32 h){
     if(bytes<16 || b.magic!=Magic || !w || !h || w>16384 || h>16384 ||
        b.width!=w || b.height!=h || b.count<2 || b.count>MaxOps ||
        bytes!=b.bytes() || b.ops[0].code!=Begin || b.ops[b.count-1].code!=End) return false;
-    unsigned state=0;
+    unsigned state=0; u32 budget=1048576;
     for(u32 i=0;i<b.count;i++){
         const Op& op=b.ops[i];
         auto d=op.data;
@@ -32,6 +32,10 @@ inline bool valid(const Batch& b,u32 bytes,u32 w,u32 h){
             state|=op.code==Viewport?2:4; break;
         case Push: state|=8; break;
         case Draw: if(state!=15 || d[0]!=3 || d[1]!=1 || d[2] || d[3])return false; break;
+        case DrawArrays: case DrawIndexed:
+            if(state!=15||!d[0]||!d[1]||d[0]>budget/d[1]||d[2]>0x7fffffffu-d[0]||
+               d[3]>0x7fffffffu-d[1])return false;
+            budget-=d[0]*d[1];break;
         case End: if(i+1!=b.count)return false; break;
         default: return false;
         }

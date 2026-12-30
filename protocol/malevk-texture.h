@@ -5,16 +5,33 @@
 namespace malevk {
 constexpr u32 TextureMagic=0x3154584d, DualMagic=0x3254584d, MaxEdge=128, MaxShaderWords=4096;
 constexpr u32 MaxPixels=MaxEdge*MaxEdge;
+// Program records carry shaders followed by one interleaved vertex stream
+// and indices normalized to uint32. All sizes below are in bytes.
+constexpr u32 ProgramMagic=0x3354584d;
+struct Geometry {
+    u32 topology,cull,front,mask,blend,components,stride,offset,vertices,indices;
+    bool valid()const{
+        return topology>=1&&topology<=5&&cull<=3&&front<=1&&mask<=15&&blend<=2&&
+            vertices<=65536&&indices<=65536&&!(vertices%4)&&!(indices%4)&&
+            (components?(components>=2&&components<=4&&stride<=2048&&stride%4==0&&
+              offset<=stride&&offset%4==0&&components*4<=stride-offset):!vertices);
+    }
+};
 struct Upload {
     u32 magic,width,height,vsBytes,fsBytes;
     u32 data[2*MaxShaderWords+2*MaxPixels];
-    u32 count() const {return magic==DualMagic?2:1;}
-    u32 bytes() const {return 20+vsBytes+fsBytes+width*height*4*count();}
+    u32 count() const {return magic==ProgramMagic?0:magic==DualMagic?2:1;}
+    u32 bytes() const {return 20+vsBytes+fsBytes+(count()?width*height*4*count():width);}
     bool valid(u32 size) const {
-        if(size<20 || (magic!=TextureMagic && magic!=DualMagic) || !width || !height ||
-           width>MaxEdge || height>MaxEdge || vsBytes<20 || fsBytes<20 ||
+        if(size<20||size>sizeof(*this)||vsBytes<20 || fsBytes<20 ||
            vsBytes%4 || fsBytes%4 || vsBytes>4*MaxShaderWords || fsBytes>4*MaxShaderWords ||
            size!=bytes())return false;
+        if(magic==ProgramMagic){
+            if(width<sizeof(Geometry)||width>2*MaxPixels*4||height)return false;
+            Geometry g;
+            memcpy(&g,data+(vsBytes+fsBytes)/4,sizeof g);
+            if(!g.valid()||width!=sizeof(g)+g.vertices+g.indices)return false;
+        }else if((magic!=TextureMagic&&magic!=DualMagic)||!width||!height||width>MaxEdge||height>MaxEdge)return false;
         for(u32 i=0;i<2;i++){
             auto code=data+(i?vsBytes/4:0);
             if(code[0]!=0x07230203 || code[1]>0x10300 || code[4] || !code[3] || code[3]>4096)return false;
