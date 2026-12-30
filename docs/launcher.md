@@ -19,9 +19,9 @@ On the LRT-W09 running HarmonyOS 4.3, the V7 report confirmed guest process
 separation, device creation before display allocation, sparse descriptor
 bindings, split push constants, a release fence and layer attachment.
 That test used an Android service. A firmware boot and ordinary HarmonyOS
-applications still need testing. The guest Vulkan implementation covers a
-subset of commands and presentation still requires a private bridge.
-Standard swapchains and general GLES forwarding remain unfinished.
+applications still need testing. The [swapchain update](malevk-wsi.md) adds a standard
+clear-and-present path to the same launcher. General application rendering
+and GLES forwarding remain unfinished.
 
 The launcher checks the graphics node and host Vulkan capabilities before
 selecting the same libmalevk.so in the phone or PC ICD manifest. It preserves

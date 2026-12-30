@@ -5,12 +5,13 @@ struct Physical { VK_LOADER_DATA dispatch; };
 struct Instance { VK_LOADER_DATA dispatch; Physical target; };
 static VkResult VKAPI_CALL create(const VkInstanceCreateInfo* ci,const VkAllocationCallbacks* cb,VkInstance* out){
     if(!ci||!out||cb||ci->sType!=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO)return VK_ERROR_INITIALIZATION_FAILED;
-    if(ci->enabledExtensionCount)return VK_ERROR_EXTENSION_NOT_PRESENT;
+    if(!wsi::supported(wsi::instanceExt,ci->enabledExtensionCount,ci->ppEnabledExtensionNames))return VK_ERROR_EXTENSION_NOT_PRESENT;
     if(ci->enabledLayerCount)return VK_ERROR_LAYER_NOT_PRESENT;
     auto i=(Instance*)calloc(1,sizeof(Instance));
     if(!i)return VK_ERROR_OUT_OF_HOST_MEMORY;
     set_loader_magic_value(i);
     set_loader_magic_value(&i->target);
+    wsi::trace("instance created");
     *out=VkInstance(i);
     return VK_SUCCESS;
 }
@@ -25,20 +26,20 @@ static VkResult VKAPI_CALL devices(VkInstance instance,u32* n,VkPhysicalDevice* 
     *n=1;
     return VK_SUCCESS;
 }
-static VkResult VKAPI_CALL extensions(const char* layer,u32* n,VkExtensionProperties*){
+static VkResult VKAPI_CALL extensions(const char* layer,u32* n,VkExtensionProperties* out){
     if(layer)return VK_ERROR_LAYER_NOT_PRESENT;
-    *n=0;
-    return VK_SUCCESS;
+    return wsi::list(n,out,wsi::instanceExt,4);
 }
 static VkResult VKAPI_CALL deviceExtensions(VkPhysicalDevice,const char* layer,u32* n,VkExtensionProperties* out){
-    return extensions(layer,n,out);
+    if(layer)return VK_ERROR_LAYER_NOT_PRESENT;
+    return wsi::list(n,out,wsi::deviceExt,2);
 }
 static void VKAPI_CALL properties(VkPhysicalDevice handle,VkPhysicalDeviceProperties* out){
     *out={};out->apiVersion=VK_API_VERSION_1_0;
     out->deviceType=VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU;
     strcpy(out->deviceName,"Malemony display bridge");
     (void)handle;
-    out->limits.maxImageDimension2D=malevk::MaxEdge;
+    out->limits.maxImageDimension2D=16384;
     out->limits.maxFramebufferWidth=16384;out->limits.maxFramebufferHeight=16384;
     out->limits.maxMemoryAllocationCount=16;
     out->limits.maxPushConstantsSize=sizeof(malevk::PushData);
@@ -57,10 +58,18 @@ static void VKAPI_CALL memory(VkPhysicalDevice,VkPhysicalDeviceMemoryProperties*
 }
 static void VKAPI_CALL features(VkPhysicalDevice,VkPhysicalDeviceFeatures* p){*p={};}
 static void VKAPI_CALL formats(VkPhysicalDevice,VkFormat format,VkFormatProperties* p){
-    *p={};if(format==VK_FORMAT_R8G8B8A8_UNORM)p->linearTilingFeatures=VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+    *p={};if(format==VK_FORMAT_R8G8B8A8_UNORM){
+        p->linearTilingFeatures=VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+        p->optimalTilingFeatures=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+    }
 }
 static VkResult VKAPI_CALL image(VkPhysicalDevice,VkFormat f,VkImageType t,VkImageTiling tiling,
         VkImageUsageFlags usage,VkImageCreateFlags flags,VkImageFormatProperties* p){
+    if(f==VK_FORMAT_R8G8B8A8_UNORM&&t==VK_IMAGE_TYPE_2D&&tiling==VK_IMAGE_TILING_OPTIMAL&&
+       usage==VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT&&!flags){
+        *p={{16384,16384,1},1,1,VK_SAMPLE_COUNT_1_BIT,1ull<<30};
+        return VK_SUCCESS;
+    }
     if(f!=VK_FORMAT_R8G8B8A8_UNORM||t!=VK_IMAGE_TYPE_2D||tiling!=VK_IMAGE_TILING_LINEAR||
        usage!=VK_IMAGE_USAGE_TRANSFER_SRC_BIT||flags)return VK_ERROR_FORMAT_NOT_SUPPORTED;
     *p={{malevk::MaxEdge,malevk::MaxEdge,1},1,1,VK_SAMPLE_COUNT_1_BIT,malevk::MaxPixels*4};
@@ -68,6 +77,17 @@ static VkResult VKAPI_CALL image(VkPhysicalDevice,VkFormat f,VkImageType t,VkIma
 }
 static void VKAPI_CALL sparse(VkPhysicalDevice,VkFormat,VkImageType,VkSampleCountFlagBits,VkImageUsageFlags,
         VkImageTiling,u32* n,VkSparseImageFormatProperties*){*n=0;}
+// Core fields only. No optional pNext features are advertised.
+static void features2(VkPhysicalDevice d,VkPhysicalDeviceFeatures2* p){features(d,&p->features);}
+static void properties2(VkPhysicalDevice d,VkPhysicalDeviceProperties2* p){properties(d,&p->properties);}
+static void memory2(VkPhysicalDevice d,VkPhysicalDeviceMemoryProperties2* p){memory(d,&p->memoryProperties);}
+static void formats2(VkPhysicalDevice d,VkFormat f,VkFormatProperties2* p){formats(d,f,&p->formatProperties);}
+static void queues2(VkPhysicalDevice d,u32* n,VkQueueFamilyProperties2* p){queues(d,n,p&&*n?&p->queueFamilyProperties:nullptr);}
+static VkResult image2(VkPhysicalDevice d,const VkPhysicalDeviceImageFormatInfo2* i,VkImageFormatProperties2* p){
+    if(i->pNext)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    return image(d,i->format,i->type,i->tiling,i->usage,i->flags,&p->imageFormatProperties);
+}
+static void sparse2(VkPhysicalDevice,const VkPhysicalDeviceSparseImageFormatInfo2*,u32* n,VkSparseImageFormatProperties2*){*n=0;}
 static VkResult VKAPI_CALL createDevice(VkPhysicalDevice handle,const VkDeviceCreateInfo* ci,
         const VkAllocationCallbacks* cb,VkDevice* out){
     auto target=(Physical*)handle;
@@ -75,16 +95,22 @@ static VkResult VKAPI_CALL createDevice(VkPhysicalDevice handle,const VkDeviceCr
        cb||ci->flags||ci->queueCreateInfoCount!=1||!ci->pQueueCreateInfos||
        ci->pQueueCreateInfos->queueFamilyIndex||ci->pQueueCreateInfos->queueCount!=1)
         return VK_ERROR_INITIALIZATION_FAILED;
-    if(ci->enabledExtensionCount)return VK_ERROR_EXTENSION_NOT_PRESENT;
+    if(!wsi::supported(wsi::deviceExt,ci->enabledExtensionCount,ci->ppEnabledExtensionNames))return VK_ERROR_EXTENSION_NOT_PRESENT;
     VkPhysicalDeviceFeatures none{};
     if(ci->pEnabledFeatures&&memcmp(ci->pEnabledFeatures,&none,sizeof none))return VK_ERROR_FEATURE_NOT_PRESENT;
-    for(auto p=(const VkBaseInStructure*)ci->pNext;p;p=p->pNext)
-        if(p->sType!=VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO)return VK_ERROR_FEATURE_NOT_PRESENT;
+    for(auto p=(const VkBaseInStructure*)ci->pNext;p;p=p->pNext){
+        if(p->sType==VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO)continue;
+        if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2&&
+           !memcmp(&((const VkPhysicalDeviceFeatures2*)p)->features,&none,sizeof none))continue;
+        wsi::trace("error: unsupported device features");
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
     if(ci->pQueueCreateInfos->pNext||ci->pQueueCreateInfos->flags)return VK_ERROR_FEATURE_NOT_PRESENT;
     Guest* g=new Guest;
     if(!g)return VK_ERROR_OUT_OF_HOST_MEMORY;
     set_loader_magic_value(g);
     set_loader_magic_value(&g->context.queue);
+    wsi::trace("device created");
     *out=VkDevice(g);
     return VK_SUCCESS;
 }
@@ -94,7 +120,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vk_icdNegotiateLoaderICDInterfaceVersion(u
     if(*version>5)*version=5;
     return VK_SUCCESS;
 }
-EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetPhysicalDeviceProcAddr(VkInstance,const char*){return nullptr;}
+
 EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance i,const char* name){
     if(!name)return nullptr;
 #define PROC(n,fn) if(!strcmp(name,#n)){PFN_##n typed=fn;return (PFN_vkVoidFunction)typed;}
@@ -102,8 +128,22 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInst
     PROC(vkCreateInstance,discovery::create)
     PROC(vkEnumerateInstanceExtensionProperties,discovery::extensions)
     if(!i)return nullptr;
+    PROC(vkCreateSurfaceOHOS,wsi::surface)
+    PROC(vkCreateHeadlessSurfaceEXT,wsi::headless)
+    PROC(vkDestroySurfaceKHR,wsi::destroySurface)
+    PROC(vkGetPhysicalDeviceSurfaceSupportKHR,wsi::support)
+    PROC(vkGetPhysicalDeviceSurfaceCapabilitiesKHR,wsi::caps)
+    PROC(vkGetPhysicalDeviceSurfaceFormatsKHR,wsi::formats)
+    PROC(vkGetPhysicalDeviceSurfacePresentModesKHR,wsi::modes)
     PROC(vkDestroyInstance,discovery::destroy)
     PROC(vkEnumeratePhysicalDevices,discovery::devices)
+    PROC(vkGetPhysicalDeviceProperties2KHR,discovery::properties2)
+    PROC(vkGetPhysicalDeviceFeatures2KHR,discovery::features2)
+    PROC(vkGetPhysicalDeviceMemoryProperties2KHR,discovery::memory2)
+    PROC(vkGetPhysicalDeviceFormatProperties2KHR,discovery::formats2)
+    PROC(vkGetPhysicalDeviceQueueFamilyProperties2KHR,discovery::queues2)
+    PROC(vkGetPhysicalDeviceImageFormatProperties2KHR,discovery::image2)
+    PROC(vkGetPhysicalDeviceSparseImageFormatProperties2KHR,discovery::sparse2)
     PROC(vkGetPhysicalDeviceProperties,discovery::properties)
     PROC(vkGetPhysicalDeviceFeatures,discovery::features)
     PROC(vkGetPhysicalDeviceFormatProperties,discovery::formats)
@@ -117,4 +157,8 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInst
 #undef PROC
 
     return vkGetDeviceProcAddr(VkDevice(i),name);
+}
+EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetPhysicalDeviceProcAddr(VkInstance i,const char* name){
+    if(!name||strncmp(name,"vkGetPhysicalDevice",19))return nullptr;
+    return vk_icdGetInstanceProcAddr(i,name);
 }

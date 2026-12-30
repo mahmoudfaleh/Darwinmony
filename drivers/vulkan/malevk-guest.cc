@@ -1,9 +1,10 @@
-// Explicit device bootstrap until native surface and instance discovery exist.
+#define VK_USE_PLATFORM_OHOS
 // Only the guest loader opens this DSO. It never substitutes the Android ICD.
 #include "malevk-session.h"
 #include <vulkan/vk_icd.h>
 #include "malevk-dispatch.h"
 #include "malevk-texture.h"
+#include "malevk-surface.h"
 
 namespace {
 using namespace malevk;
@@ -101,6 +102,9 @@ VkResult transmit(Guest* g,const Upload& packet){
     do n=recv(g->session.s,&result,sizeof result,MSG_TRUNC);while(n<0&&errno==EINTR);
     return n==sizeof result?VkResult(result):VK_ERROR_DEVICE_LOST;
 }
+}
+#include "malevk-commands.h"
+namespace {
 #include "malevk-images.h"
 VkResult VKAPI_CALL upload(VkDevice d,VkShaderModule vs,VkShaderModule fs,VkDeviceMemory memory,u32 offset,u32 width,u32 height){
     auto g=guest(d);
@@ -155,7 +159,7 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,c
     ENTRY(vkCreateShaderModule,shader)
     ENTRY(vkDestroyShaderModule,destroyShader)
     ENTRY(vkBeginCommandBuffer,Context::begin)
-    ENTRY(vkCmdBeginRenderPass,Context::beginPass)
+
     ENTRY(vkCmdBindPipeline,Context::bind)
     ENTRY(vkCmdSetViewport,Context::viewport)
     ENTRY(vkCmdSetScissor,Context::scissor)
@@ -163,7 +167,36 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,c
     ENTRY(vkCmdDraw,Context::draw)
     ENTRY(vkCmdEndRenderPass,Context::endPass)
     ENTRY(vkEndCommandBuffer,Context::end)
-    ENTRY(vkQueueSubmit,Context::submit)
+    ENTRY(vkCreateSwapchainKHR,wsi::create)
+    ENTRY(vkDestroySwapchainKHR,wsi::destroy)
+    ENTRY(vkGetSwapchainImagesKHR,wsi::images)
+    ENTRY(vkAcquireNextImageKHR,wsi::acquire)
+    ENTRY(vkQueuePresentKHR,wsi::present)
+    ENTRY(vkCreateFence,wsi::fence)
+    ENTRY(vkDestroyFence,wsi::destroyFence)
+    ENTRY(vkGetFenceStatus,wsi::status)
+    ENTRY(vkWaitForFences,wsi::wait)
+    ENTRY(vkResetFences,wsi::reset)
+    ENTRY(vkCreateSemaphore,wsi::semaphore)
+    ENTRY(vkDestroySemaphore,wsi::destroySemaphore)
+    ENTRY(vkCreateCommandPool,wsi::pool)
+    ENTRY(vkDestroyCommandPool,wsi::destroyPool)
+    ENTRY(vkResetCommandPool,wsi::resetPool)
+    ENTRY(vkAllocateCommandBuffers,wsi::commands)
+    ENTRY(vkFreeCommandBuffers,wsi::freeCommands)
+    ENTRY(vkResetCommandBuffer,wsi::resetCommand)
+    ENTRY(vkCreateRenderPass,wsi::pass)
+    ENTRY(vkDestroyRenderPass,wsi::destroyPass)
+    ENTRY(vkGetRenderAreaGranularity,wsi::granularity)
+    ENTRY(vkCreateFramebuffer,wsi::framebuffer)
+    ENTRY(vkDestroyFramebuffer,wsi::destroyFramebuffer)
+    ENTRY(vkCreateImageView,wsi::view)
+    ENTRY(vkDestroyImageView,wsi::destroyView)
+    ENTRY(vkCmdBeginRenderPass,wsi::beginPass)
+    ENTRY(vkQueueSubmit,wsi::submit)
+    if(!strcmp(name,"vkGetSwapchainGrallocUsageOHOS"))return (PFN_vkVoidFunction)wsi::usage;
+    if(!strcmp(name,"vkAcquireImageOHOS"))return (PFN_vkVoidFunction)wsi::acquireNative;
+    if(!strcmp(name,"vkQueueSignalReleaseImageOHOS"))return (PFN_vkVoidFunction)wsi::releaseNative;
 #undef ENTRY
     if(!strcmp(name,"malevkOutput"))return (PFN_vkVoidFunction)output;
     if(!strcmp(name,"malevkUploadImages"))return (PFN_vkVoidFunction)uploadImages;

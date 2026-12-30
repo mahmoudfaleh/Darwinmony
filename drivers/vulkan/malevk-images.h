@@ -1,5 +1,6 @@
 // Linear RGBA8 staging images. The host snapshots bound ranges at upload.
 VkResult VKAPI_CALL createImage(VkDevice d,const VkImageCreateInfo* ci,const VkAllocationCallbacks* cb,VkImage* out){
+    if(ci&&ci->pNext&&out&&!cb)return wsi::nativeImage(ci,out);
     if(!ci||!out||cb||ci->pNext||ci->flags||ci->sType!=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO||
        ci->imageType!=VK_IMAGE_TYPE_2D||ci->format!=VK_FORMAT_R8G8B8A8_UNORM||
        ci->tiling!=VK_IMAGE_TILING_LINEAR||ci->samples!=VK_SAMPLE_COUNT_1_BIT||
@@ -17,6 +18,7 @@ VkResult VKAPI_CALL createImage(VkDevice d,const VkImageCreateInfo* ci,const VkA
 }
 void VKAPI_CALL destroyImage(VkDevice d,VkImage handle,const VkAllocationCallbacks*){
     if(auto i=guest(d)->image(handle))*i={};
+    else if(handle){auto t=(wsi::Target*)handle;close(t->fd);delete t;}
 }
 void VKAPI_CALL requirements(VkDevice d,VkImage handle,VkMemoryRequirements* r){
     *r={};

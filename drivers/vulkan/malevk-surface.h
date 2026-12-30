@@ -1,0 +1,252 @@
+// OHOS native_window ABI (interface_sdk_c/graphic/graphic_2d/native_window/external_window.h).
+// Resolve it only when creating a real surface. Discovery also works in early boot.
+namespace wsi {
+// The launcher reads this same log for render_service startup failures.
+// No handles, application data, or shader contents are recorded.
+static void trace(const char* event,const char* detail=""){
+#ifdef MALEVK_GUEST_LOG
+    static u32 lines;
+    if(__atomic_fetch_add(&lines,1,__ATOMIC_RELAXED)>=32)return;
+    int fd=open("/data/log/mesa.log",O_WRONLY|O_APPEND|O_CREAT|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0600);
+    if(fd<0)return;
+    struct stat st;
+    if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size<262144){
+        char safe[96]={};
+        for(unsigned i=0;i<sizeof(safe)-1&&detail[i];i++){
+            char c=detail[i];
+            if(!((c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'))break;
+            safe[i]=c;
+        }
+        dprintf(fd,"Malemony %d %s %s\n",getpid(),event,safe);
+    }
+    close(fd);
+#endif
+}
+template<class T> VkResult list(u32* count,T* dst,const T* src,u32 size){
+    if(!dst){*count=size;return VK_SUCCESS;}
+    if(*count>size)*count=size;
+    memcpy(dst,src,*count*sizeof(T));
+    return *count<size?VK_INCOMPLETE:VK_SUCCESS;
+}
+static const VkExtensionProperties instanceExt[]={
+    {"VK_KHR_surface",25},{"VK_OHOS_surface",1},{"VK_EXT_headless_surface",1},
+    {"VK_KHR_get_physical_device_properties2",2}};
+static const VkExtensionProperties deviceExt[]={
+    {"VK_KHR_swapchain",70},{"VK_OHOS_native_buffer",11}};
+template<unsigned N> bool supported(const VkExtensionProperties (&available)[N],u32 n,const char*const* names){
+    for(u32 i=0;i<n;i++){
+        bool found=false;
+        for(auto& e:available)if(!strcmp(e.extensionName,names[i]))found=true;
+        if(!found){trace("error: unsupported extension",names[i]);return false;}
+    }
+    return true;
+}
+struct Region { void* rects; int count; };
+struct Surface {
+    void* window{};
+    void* library{};
+    int (*ref)(void*),(*unref)(void*);
+    int (*option)(void*,int,...);
+    int (*request)(void*,void**,int*);
+    int (*flush)(void*,void*,int,Region);
+    int (*abortBuffer)(void*,void*);
+    BufferHandle* (*handle)(void*);
+    bool open(void* w){
+        library=dlopen("libnative_window.so",RTLD_NOW|RTLD_LOCAL);
+        if(!library)library=dlopen("libsurface.z.so",RTLD_NOW|RTLD_LOCAL);
+        if(!library)return false;
+#define LOAD(f,s) if(!(f=(decltype(f))dlsym(library,"OH_NativeWindow_" #s)))return false
+        LOAD(ref,NativeObjectReference);
+        LOAD(unref,NativeObjectUnreference);
+        LOAD(option,NativeWindowHandleOpt);
+        LOAD(request,NativeWindowRequestBuffer);
+        LOAD(flush,NativeWindowFlushBuffer);
+        LOAD(abortBuffer,NativeWindowAbortBuffer);
+        LOAD(handle,GetBufferHandleFromNative);
+#undef LOAD
+        if(ref(w))return false;
+        window=w;
+        return true;
+    }
+    ~Surface(){if(window)unref(window);if(library)dlclose(library);}
+};
+static VkResult headless(VkInstance,const VkHeadlessSurfaceCreateInfoEXT* ci,const VkAllocationCallbacks* cb,VkSurfaceKHR* out){
+    if(cb||ci->flags||ci->pNext)return VK_ERROR_FEATURE_NOT_PRESENT;
+    *out=VkSurfaceKHR(new Surface{});
+    return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+static VkResult surface(VkInstance,const VkSurfaceCreateInfoOHOS* ci,const VkAllocationCallbacks* cb,VkSurfaceKHR* out){
+    if(cb||ci->flags||ci->pNext||!ci->window)return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto s=new Surface{};
+    if(!s)return VK_ERROR_OUT_OF_HOST_MEMORY;
+    if(!s->open(ci->window)){trace("error: native window unavailable");delete s;return VK_ERROR_SURFACE_LOST_KHR;}
+    *out=VkSurfaceKHR(s);
+    return VK_SUCCESS;
+}
+static void destroySurface(VkInstance,VkSurfaceKHR s,const VkAllocationCallbacks*){delete (Surface*)s;}
+static VkResult support(VkPhysicalDevice,u32 family,VkSurfaceKHR s,VkBool32* out){
+    *out=s&&!family;return VK_SUCCESS;
+}
+static VkResult caps(VkPhysicalDevice,VkSurfaceKHR,VkSurfaceCapabilitiesKHR* out){
+    *out={2,4,{~0u,~0u},{1,1},{16384,16384},1,VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
+        VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
+    return VK_SUCCESS;
+}
+static VkResult formats(VkPhysicalDevice,VkSurfaceKHR,u32* n,VkSurfaceFormatKHR* out){
+    const VkSurfaceFormatKHR x={VK_FORMAT_R8G8B8A8_UNORM,VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+    return list(n,out,&x,1);
+}
+static VkResult modes(VkPhysicalDevice,VkSurfaceKHR,u32* n,VkPresentModeKHR* out){
+    const VkPresentModeKHR x=VK_PRESENT_MODE_FIFO_KHR;
+    return list(n,out,&x,1);
+}
+struct Sync {
+    bool ready=false;
+    void set(bool v){__atomic_store_n(&ready,v,__ATOMIC_RELEASE);}
+    bool get(){return __atomic_load_n(&ready,__ATOMIC_ACQUIRE);}
+};
+static VkResult fence(VkDevice,const VkFenceCreateInfo* ci,const VkAllocationCallbacks* cb,VkFence* out){
+    if(cb||ci->pNext||ci->flags&~VK_FENCE_CREATE_SIGNALED_BIT)return VK_ERROR_FEATURE_NOT_PRESENT;
+    *out=VkFence(new Sync{bool(ci->flags)});
+    return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+static void destroyFence(VkDevice,VkFence f,const VkAllocationCallbacks*){delete (Sync*)f;}
+static VkResult status(VkDevice,VkFence f){return ((Sync*)f)->get()?VK_SUCCESS:VK_NOT_READY;}
+static VkResult reset(VkDevice,u32 n,const VkFence* f){
+    for(u32 i=0;i<n;i++)((Sync*)f[i])->set(false);
+    return VK_SUCCESS;
+}
+static VkResult wait(VkDevice,u32 n,const VkFence* f,VkBool32 all,u64 timeout){
+    auto start=now();
+    for(;;){
+        u32 count=0;
+        for(u32 i=0;i<n;i++)count+=((Sync*)f[i])->get();
+        if(count==n||(count&&!all))return VK_SUCCESS;
+        if(now()-start>=timeout)return VK_TIMEOUT;
+        usleep(100);
+    }
+}
+static VkResult semaphore(VkDevice,const VkSemaphoreCreateInfo* ci,const VkAllocationCallbacks* cb,VkSemaphore* out){
+    if(cb||ci->pNext||ci->flags)return VK_ERROR_FEATURE_NOT_PRESENT;
+    *out=VkSemaphore(new Sync{});
+    return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+static void destroySemaphore(VkDevice,VkSemaphore s,const VkAllocationCallbacks*){delete (Sync*)s;}
+static bool consume(u32 n,const VkSemaphore* sem){
+    for(u32 j=0;j<n;j++)if(!((Sync*)sem[j])->get())return false;
+    for(u32 j=0;j<n;j++)((Sync*)sem[j])->set(false);
+    return true;
+}
+static void signal(VkSemaphore sem,VkFence f){
+    if(sem)((Sync*)sem)->set(true);
+    if(f)((Sync*)f)->set(true);
+}
+static VkResult waitFd(int fd){
+    if(fd<0)return VK_SUCCESS;
+    pollfd p{fd,POLLIN,0};
+    int r;
+    do r=poll(&p,1,10000);while(r<0&&errno==EINTR);
+    close(fd);
+    return r>0&&(p.revents&POLLIN)?VK_SUCCESS:VK_ERROR_DEVICE_LOST;
+}
+struct Target {
+    u32 w{},h{};
+    int fd=-1;
+    void* buffer{};
+    bool acquired=false;
+    VkResult render(malevk::Recorder& rec){
+        if(!acquired)return VK_ERROR_OUT_OF_DATE_KHR;
+        if(fd<0)return VK_SUCCESS; // Headless presentation discards pixels.
+        malevk::Session session;
+        auto r=session.open(fd);
+        if(r){trace("error: renderer connection or buffer import");return r;}
+        r=rec.submit(session.s);
+        if(r)trace("error: queue submission");
+        return r;
+    }
+};
+struct Chain {
+    Surface* s;
+    bool retired=false;
+    u32 count,next=0;
+    Target targets[4];
+    VkImage images[4];
+    void release(Target& t){
+        if(t.buffer)s->abortBuffer(s->window,t.buffer);
+        t.buffer=nullptr;t.fd=-1;t.acquired=false;
+    }
+    ~Chain(){for(auto& t:targets)release(t);}
+};
+static VkResult create(VkDevice,const VkSwapchainCreateInfoKHR* ci,const VkAllocationCallbacks* cb,VkSwapchainKHR* out){
+    auto s=(Surface*)ci->surface;
+    if(ci->oldSwapchain)((Chain*)ci->oldSwapchain)->retired=true;
+    auto e=ci->imageExtent;
+    if(!s||cb||ci->flags||ci->pNext||ci->minImageCount<2||ci->minImageCount>4||
+       !e.width||!e.height||e.width>16384||e.height>16384||ci->imageArrayLayers!=1||
+       ci->imageFormat!=VK_FORMAT_R8G8B8A8_UNORM||ci->imageColorSpace!=VK_COLOR_SPACE_SRGB_NONLINEAR_KHR||
+       ci->imageUsage!=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT||ci->imageSharingMode!=VK_SHARING_MODE_EXCLUSIVE||
+       ci->preTransform!=VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR||ci->compositeAlpha!=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR||
+       ci->presentMode!=VK_PRESENT_MODE_FIFO_KHR)return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(s->window&&(s->option(s->window,0,int(e.width),int(e.height))||
+       s->option(s->window,3,12)||s->option(s->window,5,u64(0x308))))return VK_ERROR_SURFACE_LOST_KHR;
+    auto c=new Chain{};
+    if(!c)return VK_ERROR_OUT_OF_HOST_MEMORY;
+    c->s=s;c->count=ci->minImageCount;
+    for(u32 i=0;i<c->count;i++){
+        c->targets[i].w=e.width;c->targets[i].h=e.height;
+        c->images[i]=VkImage(&c->targets[i]);
+    }
+    trace("swapchain created");
+    *out=VkSwapchainKHR(c);
+    return VK_SUCCESS;
+}
+static void destroy(VkDevice,VkSwapchainKHR c,const VkAllocationCallbacks*){delete (Chain*)c;}
+static VkResult images(VkDevice,VkSwapchainKHR handle,u32* n,VkImage* out){
+    auto c=(Chain*)handle;
+    return list(n,out,c->images,c->count);
+}
+static VkResult acquire(VkDevice,VkSwapchainKHR handle,u64 timeout,VkSemaphore sem,VkFence f,u32* index){
+    auto c=(Chain*)handle;
+    if(c->retired)return VK_ERROR_OUT_OF_DATE_KHR;
+    auto s=c->s;
+    for(u32 j=0;j<c->count;j++){
+        u32 i=(j+c->next)%c->count;
+        auto& t=c->targets[i];
+        if(t.acquired)continue;
+        if(s->window){
+            // NativeWindow request has no per-call timeout.
+            if(timeout!=UINT64_MAX)return timeout?VK_TIMEOUT:VK_NOT_READY;
+            int fd=-1;
+            if(s->request(s->window,&t.buffer,&fd))return VK_ERROR_SURFACE_LOST_KHR;
+            auto r=waitFd(fd);
+            auto h=s->handle(t.buffer);
+            if(r||!h||h->fd<0||h->format!=12||u32(h->width)!=t.w||u32(h->height)!=t.h){
+                c->release(t);return r?r:VK_ERROR_OUT_OF_DATE_KHR;
+            }
+            t.fd=h->fd;
+        }
+        t.acquired=true;*index=i;c->next=(i+1)%c->count;
+        signal(sem,f);return VK_SUCCESS;
+    }
+    return timeout?VK_TIMEOUT:VK_NOT_READY;
+}
+static VkResult present(VkQueue,const VkPresentInfoKHR* p){
+    if(p->pNext||!consume(p->waitSemaphoreCount,p->pWaitSemaphores))return VK_ERROR_FEATURE_NOT_PRESENT;
+    VkResult result=VK_SUCCESS;
+    for(u32 j=0;j<p->swapchainCount;j++){
+        auto c=(Chain*)p->pSwapchains[j];
+        u32 i=p->pImageIndices[j];
+        VkResult r=VK_ERROR_OUT_OF_DATE_KHR;
+        if(i<c->count&&c->targets[i].acquired){
+            auto& t=c->targets[i];auto s=c->s;
+            if(!t.buffer||!s->flush(s->window,t.buffer,-1,{})){
+                t.buffer=nullptr;r=VK_SUCCESS;
+            }else r=VK_ERROR_SURFACE_LOST_KHR;
+            c->release(t);
+        }
+        if(p->pResults)p->pResults[j]=r;
+        if(r)result=r;
+    }
+    return result;
+}
+}

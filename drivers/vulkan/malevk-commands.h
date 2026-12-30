@@ -1,0 +1,140 @@
+// Synchronous, single-queue WSI. The Android renderer waits for completion
+// before acknowledging a batch, so a successful flush needs no GPU fence fd.
+namespace wsi {
+struct NativeInfo {VkStructureType type;const void* next;BufferHandle* handle;};
+static VkResult usage(VkDevice,VkFormat f,VkImageUsageFlags,u64* out){
+    if(f!=VK_FORMAT_R8G8B8A8_UNORM)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    *out=0x308;return VK_SUCCESS;
+}
+static VkResult nativeImage(const VkImageCreateInfo* ci,VkImage* out){
+    for(auto p=(const VkBaseInStructure*)ci->pNext;p;p=p->pNext){
+        if(int(p->sType)!=1000453001)continue;
+        auto h=((const NativeInfo*)p)->handle;
+        if(!h||h->fd<0||h->format!=12||h->width<=0||h->height<=0||
+           h->width>16384||h->height>16384||ci->extent.width!=u32(h->width)||
+           ci->extent.height!=u32(h->height)||ci->extent.depth!=1||
+           ci->format!=VK_FORMAT_R8G8B8A8_UNORM||ci->imageType!=VK_IMAGE_TYPE_2D||
+           ci->arrayLayers!=1||ci->mipLevels!=1||ci->samples!=VK_SAMPLE_COUNT_1_BIT||
+           ci->usage!=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        auto t=new Target{};
+        if(!t)return VK_ERROR_OUT_OF_HOST_MEMORY;
+        t->fd=fcntl(h->fd,F_DUPFD_CLOEXEC,0);
+        if(t->fd<0){delete t;return VK_ERROR_INVALID_EXTERNAL_HANDLE;}
+        t->w=h->width;t->h=h->height;
+        *out=VkImage(t);return VK_SUCCESS;
+    }
+    return VK_ERROR_FORMAT_NOT_SUPPORTED;
+}
+static VkResult acquireNative(VkDevice,VkImage image,int fd,VkSemaphore sem,VkFence f){
+    auto r=waitFd(fd);
+    if(r)return r;
+    auto t=(Target*)image;
+    if(t->acquired)return VK_ERROR_OUT_OF_DATE_KHR;
+    t->acquired=true;signal(sem,f);return VK_SUCCESS;
+}
+static VkResult releaseNative(VkQueue,u32 n,const VkSemaphore* sem,VkImage image,int* fd){
+    auto t=(Target*)image;
+    if(!t->acquired||!consume(n,sem))return VK_ERROR_OUT_OF_DATE_KHR;
+    t->acquired=false;if(fd)*fd=-1;return VK_SUCCESS;
+}
+struct Command {
+    Context ctx;
+    Target* target=nullptr;
+    Command* next=nullptr;
+};
+struct Pool { Command* first=nullptr; };
+static VkResult pool(VkDevice,const VkCommandPoolCreateInfo* ci,const VkAllocationCallbacks* cb,VkCommandPool* out){
+    if(cb||ci->pNext||ci->queueFamilyIndex||ci->flags&~3u)return VK_ERROR_FEATURE_NOT_PRESENT;
+    *out=VkCommandPool(new Pool{});
+    return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+static void destroyPool(VkDevice,VkCommandPool handle,const VkAllocationCallbacks*){
+    auto p=(Pool*)handle;
+    if(!p)return;
+    while(p->first){auto c=p->first;p->first=c->next;delete c;}
+    delete p;
+}
+static void freeCommands(VkDevice,VkCommandPool handle,u32 n,const VkCommandBuffer* buffers){
+    auto p=(Pool*)handle;
+    for(u32 i=0;i<n;i++){
+        auto link=&p->first;
+        while(*link&&*link!=(Command*)buffers[i])link=&(*link)->next;
+        if(*link){auto c=*link;*link=c->next;delete c;}
+    }
+}
+static VkResult commands(VkDevice d,const VkCommandBufferAllocateInfo* ci,VkCommandBuffer* out){
+    if(ci->pNext||ci->level!=VK_COMMAND_BUFFER_LEVEL_PRIMARY)return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto p=(Pool*)ci->commandPool;
+    for(u32 i=0;i<ci->commandBufferCount;i++){
+        auto c=new Command{};
+        if(!c){
+            freeCommands(d,ci->commandPool,i,out);
+            memset(out,0,ci->commandBufferCount*sizeof(*out));
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+        set_loader_magic_value(c);
+        c->next=p->first;p->first=c;out[i]=VkCommandBuffer(c);
+    }
+    return VK_SUCCESS;
+}
+static VkResult resetCommand(VkCommandBuffer handle,VkCommandBufferResetFlags){
+    auto c=(Command*)handle;
+    c->target=nullptr;c->ctx.state=Context::Idle;return VK_SUCCESS;
+}
+static VkResult resetPool(VkDevice,VkCommandPool handle,VkCommandPoolResetFlags){
+    for(auto c=((Pool*)handle)->first;c;c=c->next)resetCommand(VkCommandBuffer(c),0);
+    return VK_SUCCESS;
+}
+static VkResult view(VkDevice d,const VkImageViewCreateInfo* ci,const VkAllocationCallbacks* cb,VkImageView* out){
+    auto r=ci->subresourceRange;
+    if(cb||ci->flags||ci->pNext||ci->viewType!=VK_IMAGE_VIEW_TYPE_2D||
+       ci->format!=VK_FORMAT_R8G8B8A8_UNORM||guest(d)->image(ci->image)||
+       r.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||r.baseMipLevel||r.baseArrayLayer||
+       r.levelCount!=1||r.layerCount!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
+    *out=VkImageView(ci->image);return VK_SUCCESS;
+}
+static void destroyView(VkDevice,VkImageView,const VkAllocationCallbacks*){}
+static VkResult pass(VkDevice,const VkRenderPassCreateInfo* ci,const VkAllocationCallbacks* cb,VkRenderPass* out){
+    if(cb||ci->flags||ci->pNext||ci->attachmentCount!=1||ci->subpassCount!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto& a=*ci->pAttachments;auto& s=*ci->pSubpasses;
+    if(a.format!=VK_FORMAT_R8G8B8A8_UNORM||a.samples!=VK_SAMPLE_COUNT_1_BIT||
+       a.loadOp!=VK_ATTACHMENT_LOAD_OP_CLEAR||a.storeOp!=VK_ATTACHMENT_STORE_OP_STORE||
+       s.pipelineBindPoint!=VK_PIPELINE_BIND_POINT_GRAPHICS||s.colorAttachmentCount!=1||
+       s.pColorAttachments->attachment||s.inputAttachmentCount||s.pDepthStencilAttachment||
+       s.pResolveAttachments||s.preserveAttachmentCount)return VK_ERROR_FEATURE_NOT_PRESENT;
+    *out=VkRenderPass(new u32(1));return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+static void destroyPass(VkDevice,VkRenderPass p,const VkAllocationCallbacks*){delete (u32*)p;}
+static void granularity(VkDevice,VkRenderPass,VkExtent2D* out){*out={1,1};}
+static VkResult framebuffer(VkDevice,const VkFramebufferCreateInfo* ci,const VkAllocationCallbacks* cb,VkFramebuffer* out){
+    if(cb||ci->pNext||ci->flags||ci->attachmentCount!=1||ci->layers!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto t=(Target*)ci->pAttachments[0];
+    if(t->w!=ci->width||t->h!=ci->height)return VK_ERROR_FEATURE_NOT_PRESENT;
+    *out=VkFramebuffer(t);return VK_SUCCESS;
+}
+static void destroyFramebuffer(VkDevice,VkFramebuffer,const VkAllocationCallbacks*){}
+static void beginPass(VkCommandBuffer handle,const VkRenderPassBeginInfo* info,VkSubpassContents mode){
+    if(Context::from(handle).socket>=0)return Context::beginPass(handle,info,mode);
+    auto c=(Command*)handle;
+    auto& x=c->ctx;
+    c->target=(Target*)info->framebuffer;
+    x.w=c->target->w;x.h=c->target->h;
+    auto ci=*info;ci.framebuffer=VkFramebuffer(&x);ci.renderPass=VkRenderPass(&x);
+    Context::beginPass(handle,&ci,mode);
+}
+static VkResult submit(VkQueue queue,u32 n,const VkSubmitInfo* batches,VkFence fence){
+    if(((Context::Queue*)queue)->owner->socket>=0)return Context::submit(queue,n,batches,fence);
+    for(u32 j=0;j<n;j++){
+        auto& b=batches[j];
+        if(b.pNext||!consume(b.waitSemaphoreCount,b.pWaitSemaphores))return VK_ERROR_FEATURE_NOT_PRESENT;
+        for(u32 i=0;i<b.commandBufferCount;i++){
+            auto c=(Command*)b.pCommandBuffers[i];
+            if(c->ctx.state!=Context::Executable||!c->target)return VK_ERROR_FEATURE_NOT_PRESENT;
+            auto r=c->target->render(c->ctx.recorder);
+            if(r)return r;
+        }
+        for(u32 i=0;i<b.signalSemaphoreCount;i++)signal(b.pSignalSemaphores[i],VK_NULL_HANDLE);
+    }
+    signal(VK_NULL_HANDLE,fence);return VK_SUCCESS;
+}
+}
