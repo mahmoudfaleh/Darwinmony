@@ -1,0 +1,10 @@
+#version 450
+layout(local_size_x=64) in;
+layout(binding=0,std430) readonly buffer Patches { uint words[]; };
+layout(binding=1,std430) writeonly buffer Frame { uint pixels[]; };
+void main() {
+    uint base=gl_WorkGroupID.x*257u;
+    uint destination=words[base]*256u;
+    for(uint i=gl_LocalInvocationID.x;i<256u;i+=64u)
+        pixels[destination+i]=words[base+1u+i];
+}

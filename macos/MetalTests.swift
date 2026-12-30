@@ -79,6 +79,23 @@ import MetalKit
                 print("Metal",w,"direct GPU surface",frame[0].shared != nil)
             }
         }
+        // Sparse updates must preserve untouched blocks across submissions.
+        let queue=FrameRestore()
+        var output=[UInt32](repeating:0,count:1024)
+        func update(_ ids:[UInt32],_ value:UInt32)->Bool {
+            var packet=Data()
+            for id in ids {
+                let words=[id]+Array(repeating:value,count:256)
+                packet.append(words.withUnsafeBytes {Data($0)})
+            }
+            return output.withUnsafeMutableBytes { queue.decode(packet,32,32,$0.baseAddress!) }
+        }
+        precondition(update([0,3],11))
+        precondition(output[0]==11 && output[256]==0 && output[1023]==11)
+        precondition(update([1],17) && update([],0))
+        precondition(output[0]==11 && output[256]==17 && output[512]==0 && output[1023]==11)
+        precondition(!update([4],0) && !update([1,1],0))
+        print("Sparse display updates and invalid block rejection passed")
         print("Color channels, row padding, rotation, crop and solid overlay passed")
     }
 }

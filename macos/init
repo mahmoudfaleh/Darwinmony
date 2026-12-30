@@ -77,6 +77,22 @@ if [ -x /root/system/bin/init ]; then
     if [ -f "$xml" ]; then
         busybox sed -i "s|<dpi>[0-9]*</dpi>|<dpi>$dpi</dpi>|" "$xml"
     fi
+    # The virtual panel has no camera cutout. The OEM rectangle exceeds 720px.
+    if [ "$profile" = phone ] && [ -f "$xml" ]; then
+        busybox sed -i 's|<cutoutArea>[^<]*<|<cutoutArea>0 0 0 0<|;s|<defaultDisplayCutoutPath>[^<]*<|<defaultDisplayCutoutPath><|' "$xml"
+    fi
+    # Both supported firmwares map high refresh to setting 2 and fixed 120 Hz
+    # to strategy 12. Keep the original policy intact on disk and on fallback.
+    policy=/root/sys_prod/etc/graphic/hgm_policy_config.xml
+    if [ -e /dev/vport0p1 ] && [ -f "$policy" ] &&
+       busybox grep -q 'Setting name="120" id="2"' "$policy" &&
+       busybox grep -q 'Strategy name="12" min="120" max="120"' "$policy"; then
+        busybox sed -e 's/default_refreshrate_mode" value="-1"/default_refreshrate_mode" value="2"/' \
+            -e 's/Setting id="2" strategy="[0-9]*"/Setting id="2" strategy="12"/' \
+            -e '/<Setting id="2" /,/<\/Setting>/s/\(name="\(ui_animation\|ace_component\|display_sync\)"\) value="60"/\1 value="120"/' \
+            "$policy" >/run/hgm.xml && busybox mount -o bind /run/hgm.xml "$policy" &&
+            echo "HarmonyOS 120 Hz policy mounted"
+    fi
     # Use the guest's Skia backend. DDGR assumes Huawei GPU features
     # that are unavailable on the local software Vulkan device.
     graphics=/root/system/etc/param/graphic.para

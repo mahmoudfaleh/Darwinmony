@@ -1,10 +1,62 @@
 import AppKit
 import MetalKit
 
+// Per-connection state. Only the socket reader touches the reconstruction
+// queue. A completed snapshot stays immutable until Metal releases it.
+final class FrameRestore {
+    typealias Create = @convention(c) (UInt32,UInt32)->OpaquePointer?
+    typealias Apply = @convention(c) (OpaquePointer,UnsafeRawPointer?,UInt32,UnsafeMutableRawPointer)->Int32
+    typealias Destroy = @convention(c) (OpaquePointer)->Void
+    private static let library:UnsafeMutableRawPointer? = {
+        let path=ProcessInfo.processInfo.environment["DARWINMONY_RESTORE"] ??
+            Bundle.main.bundlePath+"/Contents/Frameworks/Restore.dylib"
+        return dlopen(path,RTLD_NOW|RTLD_LOCAL)
+    }()
+    private var context:OpaquePointer?
+    private var apply:Apply?
+    private var destroy:Destroy?
+    private var previous=Data()
+    private var size=0
+    private var attempted=false
+    deinit { if let context {destroy?(context)} }
+    func decode(_ packet:Data,_ w:Int,_ h:Int,_ ptr:UnsafeMutableRawPointer)->Bool {
+        if !attempted {
+            attempted=true
+            size=w*h*4
+            if let lib=Self.library,let create=dlsym(lib,"restore_create"),
+               let run=dlsym(lib,"restore_apply"),let free=dlsym(lib,"restore_destroy") {
+                apply=unsafeBitCast(run,to:Apply.self)
+                destroy=unsafeBitCast(free,to:Destroy.self)
+                context=unsafeBitCast(create,to:Create.self)(UInt32(w),UInt32(h))
+            }
+        }
+        guard size==w*h*4 else {return false}
+        return packet.withUnsafeBytes { (b:UnsafeRawBufferPointer) in
+            let groups=b.count/1028
+            if let context,let apply {
+                return apply(context,b.baseAddress,UInt32(groups),ptr)==1
+            }
+            if previous.isEmpty {previous=Data(count:size)}
+            return previous.withUnsafeMutableBytes { (out:UnsafeMutableRawBufferPointer) in
+                var last = -1
+                for i in 0..<groups {
+                    let index=Int(b.loadUnaligned(fromByteOffset:i*1028,as:UInt32.self))
+                    guard index>last,index<size/1024 else {return false}
+                    last=index
+                    memcpy(out.baseAddress!+index*1024,b.baseAddress!+i*1028+4,1024)
+                }
+                memcpy(ptr,out.baseAddress!,size)
+                return true
+            }
+        }
+    }
+}
+
 // On Apple silicon read straight into GPU-visible memory. The command
 // buffer holds each surface until the GPU has finished sampling it.
 final class SurfacePool: @unchecked Sendable {
     let device:MTLDevice
+    let restore=FrameRestore()
     private let lock=NSLock()
     private var idle=[MTLTexture]()
     private var bytes=0
@@ -79,19 +131,31 @@ struct GuestLayer {
         }
         guard let head=words(4), head[0]==0x444d3031, head[1]==width, head[2]==height, head[3]<=12 else { return nil }
         var layers=[GuestLayer](), budget=128*1024*1024
-        for _ in 0..<head[3] {
+        for plane in 0..<head[3] {
             guard let f=words(16) else { return nil }
             let w=Int(f[12]),h=Int(f[13]),s=Int(f[14])
             let bpp=f[15]==3 ? 2 : f[15]==39 ? 8:4
             guard w<=8192,h<=8192,s>=w*bpp,s<=65536,s*h<=budget,Float(bitPattern:f[2]).isFinite else {return nil}
             budget-=s*h
+            var patches:Data?
+            if f[3] != 0 {
+                guard plane==0,f[3]==1,f[15]==12,pool != nil,w==width,h==height,
+                      s==w*4,s*h%1024==0,s*h>0,let n=words(1)?.first,
+                      n<=min(65535,s*h/1024),let bytes=readBytes(Int(n)*1028) else {return nil}
+                patches=bytes
+            }
+            func receivePixels(_ ptr:UnsafeMutableRawPointer)->Bool {
+                if let patches,let pool {return pool.restore.decode(patches,w,h,ptr)}
+                return readAll(ptr,s*h)
+            }
             if f[15]==12,let pool,let texture=pool.acquire(w,h,s),let buffer=texture.buffer {
                 let ptr=buffer.contents()
-                guard readAll(ptr,s*h) else {return nil}
+                guard receivePixels(ptr) else {return nil}
                 let data=Data(bytesNoCopy:ptr,count:s*h,deallocator:.custom { _,_ in pool.recycle(texture) })
                 layers.append(GuestLayer(fields:f,data:data,shared:texture))
             } else {
-                guard let data=readBytes(s*h) else {return nil}
+                var data=Data(count:s*h)
+                if !data.isEmpty && !data.withUnsafeMutableBytes({receivePixels($0.baseAddress!)}) {return nil}
                 if f[0]&1 != 0 || (w>0 && h>0) {layers.append(GuestLayer(fields:f,data:data))}
             }
         }

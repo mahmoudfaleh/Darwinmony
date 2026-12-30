@@ -6,6 +6,10 @@ swiftc Machines.swift MachineTests.swift -o "$W/MachineTests"
 "$W/MachineTests"
 swiftc -O -parse-as-library MetalScreen.swift MetalTests.swift -o "$W/MetalTests"
 "$W/MetalTests"
+restore="${DROIDMONY_APP:-$PWD/../build/Darwinmony.app}/Contents/Frameworks/Restore.dylib"
+if [[ -f "$restore" ]]; then
+    DARWINMONY_RESTORE="$restore" "$W/MetalTests"
+fi
 cd "${DROIDMONY_APP:-$PWD/../build/Darwinmony.app}/Contents"
 codesign --verify --deep --strict ..
 MacOS/Viewer --version
