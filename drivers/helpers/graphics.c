@@ -15,6 +15,17 @@ static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhys
     VkDeviceQueueCreateInfo queue={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,NULL,0,0,1,&priority};
     VkDeviceCreateInfo info={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.queueCreateInfoCount=1,
         .pQueueCreateInfos=&queue,.enabledExtensionCount=2,.ppEnabledExtensionNames=names};
+    // The renderer queries this chain and passes it straight to vkCreateDevice.
+    PFN_vkGetPhysicalDeviceFeatures2KHR query=(PFN_vkGetPhysicalDeviceFeatures2KHR)get(instance,"vkGetPhysicalDeviceFeatures2KHR");
+    if(!query)return 12;
+    VkPhysicalDeviceSamplerYcbcrConversionFeatures yuv={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES};
+    struct {VkStructureType sType;void* pNext;uint32_t hint;} vendor={(VkStructureType)0x7fffffda,&yuv,0x100000};
+    VkPhysicalDeviceSynchronization2Features sync={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES,.pNext=&vendor};
+    VkPhysicalDeviceDescriptorIndexingFeatures indexing={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES,.pNext=&sync};
+    VkPhysicalDeviceTimelineSemaphoreFeatures timeline={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES,.pNext=&indexing};
+    VkPhysicalDeviceFeatures2 features={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,.pNext=&timeline};
+    query(gpu,&features);
+    info.pNext=&features;
     VkDevice d=NULL;
     VkResult r=create(gpu,&info,NULL,&d);
     fprintf(stderr,"OHOS Vulkan device creation returned %d\n",r);
@@ -26,10 +37,17 @@ static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhys
     int stage=10;
     if(destroy&&getQueue&&submit&&wait){
         VkQueue q=NULL;
-        getQueue(d,0,0,&q);
+        PFN_vkGetDeviceQueue2 queue2=(PFN_vkGetDeviceQueue2)deviceProc(d,"vkGetDeviceQueue2");
+        VkDeviceQueueInfo2 qi={.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2};
+        if(queue2)queue2(d,&qi,&q);
+        else getQueue(d,0,0,&q);
+        int native=deviceProc(d,"vkGetNativeBufferPropertiesOHOS")!=NULL;
+        fprintf(stderr,"Renderer lookups: native buffer properties %s, queue2 %s\n",
+            native?"found":"missing",queue2?"found":"missing");
         VkSubmitInfo batch={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO};
         if(q&&submit(q,1,&batch,VK_NULL_HANDLE)==VK_SUCCESS&&wait(q)==VK_SUCCESS)stage=0;
         else stage=11;
+        if(!native)stage=13;
     }
     if(destroy)destroy(d,NULL);
     return stage;
@@ -42,7 +60,8 @@ static int discover(void){
     if(!get)return 2;
     PFN_vkCreateInstance make=(PFN_vkCreateInstance)get(NULL,"vkCreateInstance");
     if(!make)return 3;
-    VkInstanceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    const char* ext="VK_KHR_get_physical_device_properties2";
+    VkInstanceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.enabledExtensionCount=1,.ppEnabledExtensionNames=&ext};
     VkInstance i=NULL;
     VkResult r=make(&ci,NULL,&i);
     if(r){fprintf(stderr,"vkCreateInstance returned %d\n",r);return 4;}

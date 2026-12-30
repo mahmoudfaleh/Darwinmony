@@ -1,3 +1,4 @@
+#include <stddef.h>
 // Opt-in virtual ICD. Instance and device lifetimes are independent of display buffers.
 #include <vulkan/vk_icd.h>
 namespace discovery {
@@ -93,7 +94,26 @@ static VkResult VKAPI_CALL image(VkPhysicalDevice,VkFormat f,VkImageType t,VkIma
 static void VKAPI_CALL sparse(VkPhysicalDevice,VkFormat,VkImageType,VkSampleCountFlagBits,VkImageUsageFlags,
         VkImageTiling,u32* n,VkSparseImageFormatProperties*){*n=0;}
 // Core fields only. No optional pNext features are advertised.
-static void features2(VkPhysicalDevice d,VkPhysicalDeviceFeatures2* p){features(d,&p->features);}
+// The firmware passes queried feature structures back unchanged. Limit reads
+// and writes to the defined VkBool32 fields, leaving pNext and padding alone.
+static size_t featureBytes(VkStructureType type){
+    switch(type){
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES:
+        return offsetof(VkPhysicalDeviceDescriptorIndexingFeatures,runtimeDescriptorArray)
+             + sizeof(VkBool32)-sizeof(VkBaseInStructure);
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES:
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES:
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES:
+    case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_FEATURES:
+        return sizeof(VkBool32);
+    default:return 0;
+    }
+}
+static void features2(VkPhysicalDevice d,VkPhysicalDeviceFeatures2* p){
+    features(d,&p->features);
+    for(auto q=(VkBaseOutStructure*)p->pNext;q;q=q->pNext)
+        if(auto n=featureBytes(q->sType))memset((u8*)q+sizeof(*q),0,n);
+}
 static void properties2(VkPhysicalDevice d,VkPhysicalDeviceProperties2* p){properties(d,&p->properties);}
 static void memory2(VkPhysicalDevice d,VkPhysicalDeviceMemoryProperties2* p){memory(d,&p->memoryProperties);}
 static void formats2(VkPhysicalDevice d,VkFormat f,VkFormatProperties2* p){formats(d,f,&p->formatProperties);}
@@ -120,7 +140,7 @@ static VkResult VKAPI_CALL createDevice(VkPhysicalDevice handle,const VkDeviceCr
     wsi::trace("creating device");
     auto target=(Physical*)handle;
     if(!target||!out||!ci||ci->sType!=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO||
-       cb||ci->flags||ci->queueCreateInfoCount!=1||!ci->pQueueCreateInfos||
+       cb||(ci->flags&~0x80000000u)||ci->queueCreateInfoCount!=1||!ci->pQueueCreateInfos||
        ci->pQueueCreateInfos->queueFamilyIndex||ci->pQueueCreateInfos->queueCount!=1)
         return VK_ERROR_INITIALIZATION_FAILED;
     if(!wsi::supported(wsi::deviceExt,ci->enabledExtensionCount,ci->ppEnabledExtensionNames))return VK_ERROR_EXTENSION_NOT_PRESENT;
@@ -130,6 +150,12 @@ static VkResult VKAPI_CALL createDevice(VkPhysicalDevice handle,const VkDeviceCr
         if(p->sType==VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO)continue;
         if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2&&
            !memcmp(&((const VkPhysicalDeviceFeatures2*)p)->features,&none,sizeof none))continue;
+        // HarmonyOS 7 inserts a private hint between synchronization2 and YCbCr.
+        // It is not a request for an advertised Vulkan feature.
+        if(u32(p->sType)==0x7fffffda)continue;
+        if(auto n=featureBytes(p->sType)){
+            if(!memcmp((const u8*)p+sizeof(*p),&none,n))continue;
+        }
         wsi::trace("error: unsupported device features");
         return VK_ERROR_FEATURE_NOT_PRESENT;
     }
@@ -165,12 +191,19 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInst
     PROC(vkGetPhysicalDeviceSurfacePresentModesKHR,wsi::modes)
     PROC(vkDestroyInstance,discovery::destroy)
     PROC(vkEnumeratePhysicalDevices,discovery::devices)
+    PROC(vkGetPhysicalDeviceProperties2,discovery::properties2)
     PROC(vkGetPhysicalDeviceProperties2KHR,discovery::properties2)
+    PROC(vkGetPhysicalDeviceFeatures2,discovery::features2)
     PROC(vkGetPhysicalDeviceFeatures2KHR,discovery::features2)
+    PROC(vkGetPhysicalDeviceMemoryProperties2,discovery::memory2)
     PROC(vkGetPhysicalDeviceMemoryProperties2KHR,discovery::memory2)
+    PROC(vkGetPhysicalDeviceFormatProperties2,discovery::formats2)
     PROC(vkGetPhysicalDeviceFormatProperties2KHR,discovery::formats2)
+    PROC(vkGetPhysicalDeviceQueueFamilyProperties2,discovery::queues2)
     PROC(vkGetPhysicalDeviceQueueFamilyProperties2KHR,discovery::queues2)
+    PROC(vkGetPhysicalDeviceImageFormatProperties2,discovery::image2)
     PROC(vkGetPhysicalDeviceImageFormatProperties2KHR,discovery::image2)
+    PROC(vkGetPhysicalDeviceSparseImageFormatProperties2,discovery::sparse2)
     PROC(vkGetPhysicalDeviceSparseImageFormatProperties2KHR,discovery::sparse2)
     PROC(vkGetPhysicalDeviceProperties,discovery::properties)
     PROC(vkGetPhysicalDeviceFeatures,discovery::features)

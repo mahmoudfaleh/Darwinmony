@@ -20,6 +20,31 @@ extern "C" int OH_NativeBuffer_Reference(OH_NativeBuffer*){nativeRefs++;return 0
 extern "C" int OH_NativeBuffer_Unreference(OH_NativeBuffer*){nativeRefs--;return 0;}
 int main(){
     using namespace wsi;
+    // A query must clear unsupported feature bits even with a private node
+    // in the middle. Passing the result back must not enable those features.
+    discovery::Physical gpu{};
+    VkPhysicalDevice phys=VkPhysicalDevice(&gpu);
+    VkPhysicalDeviceSamplerYcbcrConversionFeatures yuv{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,nullptr,1};
+    VkBaseOutStructure hint{VkStructureType(0x7fffffda),(VkBaseOutStructure*)&yuv};
+    VkPhysicalDeviceDescriptorIndexingFeatures indexing{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES,&hint};
+    indexing.runtimeDescriptorArray=indexing.shaderInputAttachmentArrayDynamicIndexing=1;
+    VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&indexing};
+    discovery::features2(phys,&query);
+    assert(!indexing.runtimeDescriptorArray&&!indexing.shaderInputAttachmentArrayDynamicIndexing&&!yuv.samplerYcbcrConversion);
+    assert(indexing.pNext==&hint&&hint.pNext==(VkBaseOutStructure*)&yuv);
+    float priority=1;
+    VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,nullptr,0,0,1,&priority};
+    VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,&query,0x80000000u,1,&qi};
+    VkDevice created{};
+    indexing.runtimeDescriptorArray=1;
+    assert(discovery::createDevice(phys,&dc,nullptr,&created)==VK_ERROR_FEATURE_NOT_PRESENT);
+    indexing.runtimeDescriptorArray=0;
+    assert(!discovery::createDevice(phys,&dc,nullptr,&created));
+    VkDeviceQueueInfo2 queueInfo{VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2};
+    VkQueue checkQueue{};
+    getQueue2(created,&queueInfo,&checkQueue);
+    assert(checkQueue==VkQueue(&guest(created)->context.queue));
+    destroyDevice(created,nullptr);
     Renderer host;
     assert(!host.init(nullptr,256,128));
     int target[2]={memfd_create("native-buffer",0),-1};

@@ -7,6 +7,8 @@ cxx=${CXX:-g++}
 "$cxx" -std=c++17 -Iprotocol -Idrivers -shared -fPIC -fvisibility=hidden -Wl,-Bsymbolic \
   -fno-exceptions -fno-rtti drivers/vulkan/malevk-guest.cc -o "$out/libmalevk.so"
 cp drivers/vulkan/malevk_icd.json "$out"
+"${CC:-cc}" tests/malevk-renderer.c -ldl -o "$out/renderer"
+VK_DRIVER_FILES="$out/malevk_icd.json" VK_ICD_FILENAMES="$out/malevk_icd.json" "$out/renderer"
 "$cxx" -std=c++17 tests/malevk-discovery.cc -lvulkan -o "$out/discovery"
 VK_DRIVER_FILES="$out/malevk_icd.json" VK_ICD_FILENAMES="$out/malevk_icd.json" "$out/discovery"
 "$cxx" -std=c++17 tests/malevk-wsi.cc -lvulkan -o "$out/wsi"

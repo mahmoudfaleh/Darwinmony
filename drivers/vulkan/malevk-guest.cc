@@ -186,6 +186,10 @@ static void VKAPI_CALL destroyDevice(VkDevice d,const VkAllocationCallbacks*){
 static void VKAPI_CALL getQueue(VkDevice d,u32 family,u32 index,VkQueue* out){
     *out=(family||index)?VK_NULL_HANDLE:VkQueue(&guest(d)->context.queue);
 }
+static void VKAPI_CALL getQueue2(VkDevice d,const VkDeviceQueueInfo2* info,VkQueue* out){
+    if(!info||info->flags){*out=VK_NULL_HANDLE;return;}
+    getQueue(d,info->queueFamilyIndex,info->queueIndex,out);
+}
 static VkResult VKAPI_CALL deviceIdle(VkDevice){return VK_SUCCESS;}
 static VkResult VKAPI_CALL queueIdle(VkQueue){return VK_SUCCESS;}
 EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,const char* name){
@@ -194,6 +198,7 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,c
     ENTRY(vkGetDeviceProcAddr,vkGetDeviceProcAddr)
     ENTRY(vkDestroyDevice,destroyDevice)
     ENTRY(vkGetDeviceQueue,getQueue)
+    ENTRY(vkGetDeviceQueue2,getQueue2)
     ENTRY(vkDeviceWaitIdle,deviceIdle)
     ENTRY(vkQueueWaitIdle,queueIdle)
     ENTRY(vkGetNativeBufferPropertiesOHOS,nativeProperties)

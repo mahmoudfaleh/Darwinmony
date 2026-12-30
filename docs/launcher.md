@@ -47,3 +47,26 @@ The device still reports Vulkan 1.0. Sparse resources, device groups and
 swapchain binding chains are unsupported. The existing V12 device check
 continues to request only the two OHOS extensions so its result remains
 comparable between builds.
+
+## V14 renderer startup
+
+On Pura 70 Pro+ 7.0.0.130 SP6 the V13 fault log showed a zero program
+counter with caller `librender_service_base.z.so+47bd50` (file offset).
+This is the return address of the native buffer properties call in
+`NativeBufferUtils::MakeFromNativeWindowBuffer`. The renderer obtains this
+callback after device creation. A successful empty queue check alone
+does not cover its feature negotiation.
+
+The startup helper now queries a chain of optional features and passes it
+back when creating the device. V13 returned `VK_ERROR_FEATURE_NOT_PRESENT`
+for this request in a loader test. V14 clears unsupported feature bits on
+query, accepts disabled features and still rejects attempts to enable them.
+It recognizes the firmware's private hint and the high device creation flag.
+The bridge still reports Vulkan 1.0 and does not implement protected queues.
+
+In **Logs → GPU driver** check for `OHOS Vulkan device creation returned 0`
+and `Renderer lookups: native buffer properties found, queue2 found`.
+Stage 12 means the features query was missing. Stage 13 means the native
+buffer properties callback was missing. These checks cover dispatch, not
+an actual guest boot or all native buffer formats. Run `sh tests/malevk.sh`
+with the system Vulkan loader and development libraries on the library path.
