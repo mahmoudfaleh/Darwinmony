@@ -20,6 +20,19 @@ import CoreImage
         let fd=socket(AF_UNIX,SOCK_STREAM,0)
         guard withUnsafePointer(to:&addr,{p in p.withMemoryRebound(to:sockaddr.self,capacity:1){connect(fd,$0,socklen_t(MemoryLayout<sockaddr_un>.size))}})==0 else {exit(3)}
         var next=0.0, count=0
+        var saved = 0
+        func capture() {
+            guard let image=CIImage(mtlTexture:texture,options:nil) else {exit(5)}
+            do {
+                let data = context.pngRepresentation(of:image.oriented(.downMirrored),format:.RGBA8,colorSpace:CGColorSpaceCreateDeviceRGB())
+                guard let data = data else {exit(5)}
+                try data.write(to:file, options:.atomic)
+                saved = count
+            } catch {
+                print("Capture failed",error)
+                exit(5)
+            }
+        }
         let start=ProcessInfo.processInfo.systemUptime
         while let frame=GuestLayer.receive(fd,width:w,height:h) {
             autoreleasepool {
@@ -28,16 +41,15 @@ import CoreImage
                 guard cmd.status == .completed else {exit(4)}
                 count+=1
                 let now=ProcessInfo.processInfo.systemUptime-start
-                if now>=next {
-                    if let image=CIImage(mtlTexture:texture,options:nil) {
-                        try! context.writePNGRepresentation(of:image.oriented(.downMirrored),to:file,format:.RGBA8,colorSpace:CGColorSpaceCreateDeviceRGB())
-                    }
+                if count <= 2 || now>=next {
+                    capture()
                     print("Metal",device.name,Int(now),"seconds",count,"frames")
                     fflush(stdout)
                     next=now+5
                 }
             }
         }
+        if count != saved { capture() }
         close(fd)
         print("Metal frames received",count)
     }

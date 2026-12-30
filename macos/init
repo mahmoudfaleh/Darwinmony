@@ -48,6 +48,16 @@ if [ -x /root/system/bin/init ]; then
     for d in log mnt/sandbox mnt/data updater eng_system eng_chipset module_update dev/unix/socket dev/memcg dev/cpuset dev/cpuctl dev/__parameters__ dev/msh storage config cust data tmp sys; do
         busybox mkdir -p "/root/$d"
     done
+    # The chipset services also load libraries by relative path. Their
+    # working directory is the physical sandbox, outside msh's virtual mounts.
+    libs=/root/mnt/sandbox/chipset/system/lib64
+    busybox mkdir -p "$libs" || fail "Chipset library directory"
+    for lib in libcode_crypto_metadata_process_utils.z.so libde_xml_parser_ext.z.so libcommunication_radar_service.z.so libluminance_ext.z.so libcct_ext.z.so; do
+        source=/root/system/lib64/$lib
+        [ -f "$source" ] || continue
+        [ "$source" -ef "$libs/$lib" ] && continue
+        busybox ln "$source" "$libs/$lib" || fail "Chipset library $lib"
+    done
     busybox mount -t tmpfs tmpfs /root/dev/unix || fail sockets
     busybox mkdir -p /root/dev/unix/socket
     busybox mount -t tmpfs tmpfs /root/dev/__parameters__ || fail parameters
