@@ -30,11 +30,14 @@ case "$cmd" in
         busybox insmod /$m.ko || fail "$m"
     done
     busybox sleep .3
-    busybox mount -t ext4 /dev/vda /root || fail "Expected an ext4 root image"
+    busybox mount -o noatime -t ext4 /dev/vda /root || fail "Expected an ext4 root image"
     case "$cmd" in *grow=1*) resize2fs /dev/vda || fail "Cannot expand guest disk";; esac
     echo 512 > /sys/block/vda/queue/read_ahead_kb
     busybox df -h /root
     ;;
+esac
+case "$cmd" in
+  *wifi=1*) sh /network.sh || echo "Wi-Fi setup failed, continuing offline";;
 esac
 # msh passes all file descriptors for a Binder transaction through one
 # datagram queue before the receiver can consume them. Graphics batches

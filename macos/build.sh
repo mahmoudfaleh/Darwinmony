@@ -18,7 +18,8 @@ fetch busy.apk "$base/busybox-static-1.37.0-r24.apk" 109b73f1c6cddcc7b4f16daf95f
 fetch droidmony-0.2.0.apk https://github.com/NarYuki/Droidmony/releases/download/v0.2.0/droidmony-0.2.0.apk 677ff3cda274d7450d34e5cb1d8da7ee2bf8045ed8021f699888548af74fbdb3
 mkdir -p ram/{bin,proc,sys,dev,run,root/bin,tmp}
 tar xOf kernel.apk boot/vmlinuz-virt >"$R/linux"
-for m in virtio_blk virtio_mmio crc32c_generic crc16 mbcache jbd2 ext4; do
+cp "$src/network.sh" ram/
+for m in failover net_failover virtio_net virtio_blk virtio_mmio crc32c_generic crc16 mbcache jbd2 ext4; do
  tar xOf kernel.apk "*/$m.ko.gz" | gzip -d >"ram/$m.ko"
 done
 tar xOf busy.apk bin/busybox.static >ram/bin/busybox

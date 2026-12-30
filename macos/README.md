@@ -5,7 +5,7 @@ A new installation starts with an empty library. Connect the Files drive and ope
 - **Phone** uses the Pura 70 Pro+ 7.0.0.107 firmware at 720 × 1440.
 - **Desktop** uses the MateBook Pro 7.0.0.105 firmware at 1600 × 1000.
 - Select **Full Screen** to start in full screen. In the guest window press **Control-Option-G** to release the mouse and **Control-Command-F** to toggle full screen. Press **F12** (or **Fn-F12**) in the Metal window to send the guest power key. Click inside Desktop to capture the mouse. Click or drag on Phone to send touch input. Use **Stop** in the library before ejecting Files. Stop requests a disk sync and powers off the VM. Save work first.
-- Each machine has four virtual CPUs. The default allocation on this Mac is 6 GiB of memory and a 48 GiB disk. The disk grows with use. Allow memory for macOS and other VMs when running more than one.
+- Each machine uses up to six virtual CPUs, leaving at least two logical CPUs for macOS on this Mac. The default allocation on this Mac is 6 GiB of memory and a 48 GiB disk. The disk grows with use. Allow memory for macOS and other VMs when running more than one.
 - **Android Device** is an optional separate USB viewer. It requires an Android device supported by upstream Droidmony with USB debugging approved. Left Option releases its captured mouse.
 
 ## Storage
@@ -14,7 +14,7 @@ Keep the entire /Volumes/Files/Droidmony folder together. Images/Pura-107.qcow2 
 
 ## How local startup works
 
-QEMU runs an Alpine Linux ARM64 kernel through Apple's Hypervisor framework. Inside the VM, the upstream msh runtime starts the adjusted HarmonyOS userspace from a growing ext4 filesystem. The VM uses the Skia backend. During primary account creation the VM temporarily excludes Foundation from the guest freeze watchdog to allow the first bundle scan to finish. It removes the exception after the guest reports completion. Mesa Lavapipe executes guest Vulkan commands on CPU. A private virtio serial connection transfers layers to the Mac. A Metal shader on the Mac GPU handles scaling, clipping, rotation, blending and presentation. Guest timing targets 120 Hz. Actual frame rates depend on the guest, transport and connected display. If Metal is unavailable the app can fall back to the QEMU Cocoa framebuffer at 60 Hz with Control-Option-G and Command-F shortcuts. The VM has no network, audio device, or access to Mac files outside its virtual disk. This is experimental and does not boot Huawei's hardware kernel.
+QEMU runs an Alpine Linux ARM64 kernel through Apple's Hypervisor framework. Inside the VM, the upstream msh runtime starts the adjusted HarmonyOS userspace from a growing ext4 filesystem. The VM uses the Skia backend. During primary account creation the VM temporarily excludes Foundation from the guest freeze watchdog to allow the first bundle scan to finish. It removes the exception after the guest reports completion. Mesa Lavapipe executes guest Vulkan commands on CPU. A private virtio serial connection transfers layers to the Mac. A Metal shader on the Mac GPU handles scaling, clipping, rotation, blending and presentation. Guest timing targets 120 Hz. Metal reuses completed textures and keeps the newest pending frame while AppKit is busy. Actual frame rates depend on the guest, transport and connected display. Run one VM at a time for the best performance on a 16 GiB Mac. If Metal is unavailable the app can fall back to the QEMU Cocoa framebuffer at 60 Hz with Control-Option-G and Command-F shortcuts. The local VM uses a virtual Wi-Fi network called **Darwinmony**. It shares the Mac's connection through QEMU user networking, with no inbound port forwarding. If it does not join automatically, select Darwinmony in the guest's Wi-Fi settings. No password is required. It does not scan nearby networks or access Mac Wi-Fi credentials. The VM has no audio device or shared Mac folders. This is experimental and does not boot Huawei's hardware kernel.
 
 ## Building
 
@@ -56,7 +56,7 @@ swiftc -O -parse-as-library macos/MetalScreen.swift macos/MetalProbe.swift -o bu
 python3 macos/boot-test.py phone --diagnostic --seconds 1800 --metal-probe build/MetalProbe --output /Volumes/Files/Droidmony/Build/phone-metal
 ```
 
-Inspect serial.log and either metal.png or display.ppm. The Metal probe samples frames offscreen. Its counters measure submissions, not visible refresh rate. A working framebuffer or an init message alone does not establish that a user can interact with HarmonyOS.
+Add `--wifi` to boot-test.py to enable shared networking. Without the flag, diagnostic boots stay offline. Inspect serial.log and either metal.png or display.ppm. The Metal probe samples frames offscreen. Its counters measure submissions, not visible refresh rate. A working framebuffer or an init message alone does not establish that a user can interact with HarmonyOS.
 
 ## Verification on Apple M4
 

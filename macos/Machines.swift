@@ -20,10 +20,10 @@ struct Machine: Codable, Identifiable, Equatable {
     var resolution: String { pc ? "xres=1600,yres=1000" : "xres=720,yres=1440" }
     func bootArguments(full: Bool, headless: Bool = false) -> [String] {
         var args = ["-name",name.replacingOccurrences(of:",",with:" " ),
-                    "-machine","virt","-accel","hvf","-cpu","host","-smp","4","-m","\(ram)G",
+                    "-machine","virt","-accel","hvf","-cpu","host","-smp",String(min(6,max(2,ProcessInfo.processInfo.activeProcessorCount-2))),"-m","\(ram)G",
                     "-global","virtio-mmio.force-legacy=false","-device","virtio-gpu-device,"+resolution,
                     "-device","virtio-keyboard-device","-device","virtio-mouse-device",
-                    "-display",headless ? "none":"cocoa","-serial","stdio","-monitor","none","-no-reboot","-nic","none",
+                    "-display",headless ? "none":"cocoa","-serial","stdio","-monitor","none","-no-reboot","-netdev","user,id=wifi,ipv6=off","-device","virtio-net-device,netdev=wifi",
                     "-drive","file="+volume+",format=qcow2,if=none,id=root","-device","virtio-blk-device,drive=root"]
         if full && !headless { args.append("-full-screen") }
         return args

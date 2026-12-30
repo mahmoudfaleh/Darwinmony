@@ -52,7 +52,59 @@ struct GuestLayer {
     }
 }
 
+// Keep at most one undrawn frame while AppKit is busy. Each message
+// describes a complete frame, so replacing a pending one is safe.
+final class PendingFrame: @unchecked Sendable {
+    private let lock=NSLock()
+    private var value:[GuestLayer]?
+    func offer(_ frame:[GuestLayer])->Bool {
+        lock.lock()
+        defer {lock.unlock()}
+        let schedule=value == nil
+        value=frame
+        return schedule
+    }
+    func take()->[GuestLayer]? {
+        lock.lock()
+        defer {value=nil;lock.unlock()}
+        return value
+    }
+}
+
+// The GPU completion handler returns textures only after the last read.
+private final class TexturePool: @unchecked Sendable {
+    private let lock=NSLock()
+    private var available=[MTLTexture]()
+    private var bytes=0
+    func take(_ device:MTLDevice,_ format:MTLPixelFormat,_ w:Int,_ h:Int)->MTLTexture? {
+        lock.lock()
+        if let i=available.firstIndex(where:{$0.pixelFormat==format && $0.width==w && $0.height==h}) {
+            let texture=available.remove(at:i)
+            bytes-=texture.allocatedSize
+            lock.unlock()
+            return texture
+        }
+        lock.unlock()
+        let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:w,height:h,mipmapped:false)
+        desc.storageMode = .shared
+        desc.usage = .shaderRead
+        return device.makeTexture(descriptor:desc)
+    }
+    func recycle(_ textures:[MTLTexture]) {
+        lock.lock()
+        defer {lock.unlock()}
+        for texture in textures where texture.allocatedSize<=48*1024*1024 {
+            while !available.isEmpty && (available.count>=12 || bytes+texture.allocatedSize>48*1024*1024) {
+                bytes-=available.removeFirst().allocatedSize
+            }
+            available.append(texture)
+            bytes+=texture.allocatedSize
+        }
+    }
+}
+
 final class LayerRenderer {
+    private let pool=TexturePool()
     let device:MTLDevice
     let pipeline:MTLRenderPipelineState
     let queue:MTLCommandQueue
@@ -112,12 +164,11 @@ final class LayerRenderer {
         if let viewport { enc.setViewport(viewport) }
         var resolution=size
         enc.setVertexBytes(&resolution,length:8,index:1)
+        var textures=[MTLTexture]()
         for layer in layers {
             let w=max(1,layer.width),h=max(1,layer.height)
-            let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:layer.format,width:w,height:h,mipmapped:false)
-            desc.storageMode = .shared
-            desc.usage = .shaderRead
-            guard let tex=device.makeTexture(descriptor:desc) else {continue}
+            guard let tex=pool.take(device,layer.format,w,h) else {continue}
+            textures.append(tex)
             if !layer.data.isEmpty {
                 layer.data.withUnsafeBytes { tex.replace(region:MTLRegionMake2D(0,0,w,h),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:layer.stride) }
             }
@@ -130,6 +181,7 @@ final class LayerRenderer {
         }
         enc.endEncoding()
         if let drawable { cmd.present(drawable) }
+        cmd.addCompletedHandler { [pool,textures] _ in pool.recycle(textures) }
         cmd.commit()
         return cmd
     }
@@ -213,10 +265,15 @@ final class LayerRenderer {
         var yes:Int32=1
         setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,socklen_t(MemoryLayout<Int32>.size))
         socketFD=fd
+        let pending=PendingFrame()
         let w=width,h=height
         DispatchQueue.global(qos:.userInteractive).async { [weak self] in
             while let frame=GuestLayer.receive(fd,width:w,height:h) {
-                DispatchQueue.main.sync { self?.updateScreen(frame) }
+                if pending.offer(frame) {
+                    DispatchQueue.main.async { [weak self] in
+                        if let latest=pending.take() {self?.updateScreen(latest)}
+                    }
+                }
             }
             DispatchQueue.main.sync {
                 self?.socketFD = -1

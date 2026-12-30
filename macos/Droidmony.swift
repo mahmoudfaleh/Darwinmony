@@ -44,7 +44,7 @@ let package = "moe.n4tsu.ash"
         screen=display
         let args = edition.bootArguments(full:full,headless:display != nil) + (display?.args ?? []) + [
             "-kernel",bundle+"Resources/linux","-initrd",bundle+"Resources/initrd",
-            "-append","console=ttyAMA0 quiet panic=1 container=1 grow=1 profile="+edition.rawValue.lowercased()]
+            "-append","console=ttyAMA0 quiet panic=1 container=1 grow=1 wifi=1 profile="+edition.rawValue.lowercased()]
         run("Local VM",bin+"qemu-system-aarch64",args)
         if task != nil {
             display?.onClose={ [weak self] in self?.stop() }

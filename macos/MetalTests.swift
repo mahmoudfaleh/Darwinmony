@@ -21,6 +21,12 @@ import MetalKit
     }
     @MainActor static func main(){
         checkPowerKey()
+        let pending=PendingFrame()
+        precondition(pending.offer([]))
+        precondition(!pending.offer([GuestLayer(fields:[],data:Data())]))
+        precondition(pending.take()?.count==1 && pending.take()==nil)
+        precondition(pending.offer([]))
+        print("Newest pending frame and rescheduling passed")
         let gpu=MTLCreateSystemDefaultDevice()!
         let r=LayerRenderer(gpu)!
         print("Metal compositor on",gpu.name)

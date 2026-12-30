@@ -10,6 +10,7 @@ p.add_argument('--output',type=Path,required=True)
 p.add_argument('--app',type=Path,default=Path('/Applications/Darwinmony.app'))
 p.add_argument('--metal-probe',type=Path)
 p.add_argument('--diagnostic',action='store_true')
+p.add_argument('--wifi',action='store_true')
 args=p.parse_args()
 desktop=args.profile=='desktop'
 name='MateBook-105' if desktop else 'Pura-107'
@@ -26,15 +27,17 @@ w,h=(1600,1000) if desktop else (720,1440)
 with tempfile.TemporaryDirectory(dir='/tmp') as temp, log.open('wb') as stream:
     monitor=temp+'/qmp'
     params='console=ttyAMA0 quiet panic=1 container=1 grow=1 profile='+args.profile
+    if args.wifi: params+=' wifi=1'
     if args.diagnostic: params+=' diagnostic=1'
     cmd=['qemu-system-aarch64','-machine','virt','-accel','hvf','-cpu','host',
-         '-global','virtio-mmio.force-legacy=false','-m',str(args.ram)+'G','-smp','4',
+         '-global','virtio-mmio.force-legacy=false','-m',str(args.ram)+'G','-smp',str(min(6,max(2,(os.cpu_count() or 4)-2))),
          '-kernel',r/'linux','-initrd',r/'initrd','-append',params,
          '-display','none','-device',f'virtio-gpu-device,xres={w},yres={h}',
          '-device','virtio-keyboard-device','-device','virtio-mouse-device',
          '-drive','file='+str(disk)+',format=qcow2,if=none,id=root',
          '-device','virtio-blk-device,drive=root','-serial','stdio','-monitor','none',
-         '-qmp','unix:'+monitor+',server=on,wait=off','-no-reboot','-nic','none']
+         '-qmp','unix:'+monitor+',server=on,wait=off','-no-reboot']
+    cmd+=['-netdev','user,id=wifi,ipv6=off','-device','virtio-net-device,netdev=wifi'] if args.wifi else ['-nic','none']
     probe=None
     if args.metal_probe:
         video=temp+'/video'
