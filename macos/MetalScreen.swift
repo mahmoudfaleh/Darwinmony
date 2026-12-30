@@ -146,6 +146,7 @@ final class LayerRenderer {
     var captured=false
     var touching=false
     var track:Int32=1
+    var powerPressed=false
     var held=Set<Int32>()
     var onClose:(()->Void)?
     var frameData=[GuestLayer]()
@@ -274,6 +275,7 @@ final class LayerRenderer {
             captured=false
             panel?.title=guestName+" · Metal"
         }
+        releasePower()
         for k in held {send(2,1,k,0)}
         send(2);held.removeAll()
     }
@@ -317,11 +319,27 @@ final class LayerRenderer {
     override func rightMouseUp(with e:NSEvent){if captured {send(3,1,273,0);send(3)}}
     override func scrollWheel(with e:NSEvent){if captured {send(3,2,8,Int32(e.scrollingDeltaY.sign == .minus ? -1:1));send(3)}}
     static let keys:[UInt16:Int32]=[0:30,1:31,2:32,3:33,4:35,5:34,6:44,7:45,8:46,9:47,11:48,12:16,13:17,14:18,15:19,16:21,17:20,18:2,19:3,20:4,21:5,22:7,23:6,24:13,25:10,26:8,27:12,28:9,29:11,30:27,31:24,32:22,33:26,34:23,35:25,36:28,37:38,38:36,39:40,40:37,41:39,42:43,43:51,44:53,45:49,46:50,47:52,48:15,49:57,50:41,51:14,53:1,123:105,124:106,125:108,126:103]
+    private func releasePower() {
+        guard powerPressed else {return}
+        send(1,1,116,0)
+        send(1)
+        powerPressed=false
+    }
     override func keyDown(with e:NSEvent) {
+        // F12 maps to the guest's dedicated power device, not its keyboard.
+        if e.keyCode==111 {
+            if !powerPressed && !e.isARepeat {
+                powerPressed=true
+                send(1,1,116,1)
+                send(1)
+            }
+            return
+        }
         if e.keyCode==5 && e.modifierFlags.contains([.control,.option]) {releaseMouse();return}
         if let k=Self.keys[e.keyCode] {held.insert(k);send(2,1,k,e.isARepeat ? 2:1);send(2)}
     }
     override func keyUp(with e:NSEvent){
+        if e.keyCode==111 {releasePower();return}
         if let k=Self.keys[e.keyCode],held.remove(k) != nil {send(2,1,k,0);send(2)}
     }
     override func flagsChanged(with e:NSEvent){

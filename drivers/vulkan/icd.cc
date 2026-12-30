@@ -15,7 +15,7 @@ struct VkNativeBufferOHOS { VkStructureType sType; const void*pNext; BufferHandl
 static PFN_vkGetInstanceProcAddr tu_gipa; static PFN_GetPhysicalDeviceProcAddr tu_gpdpa; static PFN_vkGetDeviceProcAddr tu_gdpa; static VkInstance inst; static VkDevice dev0;
 static bool mali; static bool load(){ static bool ok=[]{
 #ifdef LOCAL_MAC
-  void*l=dlopen("/mesa/libvulkan_lvp.so",RTLD_NOW|RTLD_LOCAL);
+  void*l=dlopen("/system/lib64/msh_mesa/libvulkan_lvp.so",RTLD_NOW|RTLD_LOCAL);
 #else
   int k=open("/dev/kgsl-3d0",O_RDWR|O_CLOEXEC); if(k>=0)close(k); mali=k<0; void*l=dlopen(k>=0?"/vendor/lib64/passthrough/vulkan.tu.so":"/vendor/lib64/passthrough/vulkan.mali.so",RTLD_NOW|RTLD_LOCAL);
 #endif
@@ -249,7 +249,43 @@ API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,cons
 // A shader that reads the pixel it draws over (an input attachment that is also the target): DDGR counts the edges of its paths that way, triangle over triangle.
 // Huawei's GPU keeps their order by itself, others only where the pipeline asks for it; without it icons and other paths vanish.
 static VkShaderModule fetchers[256]; static struct Cnt{ int v; void operator++(int){ __atomic_add_fetch(&v,1,__ATOMIC_ACQ_REL); } void operator--(int){ __atomic_sub_fetch(&v,1,__ATOMIC_ACQ_REL); } operator int(){ return __atomic_load_n(&v,__ATOMIC_ACQUIRE); } } nfetch;
-API VkResult x_vkCreateShaderModule(VkDevice d,const VkShaderModuleCreateInfo*c,const VkAllocationCallbacks*a,VkShaderModule*o){ VkResult r=D(vkCreateShaderModule)(d,c,a,o); if(!r)for(size_t i=5;i+1<c->codeSize/4&&c->pCode[i]==0x20011;i+=2)if(c->pCode[i+1]==40){ for(auto&f:fetchers){ VkShaderModule z=VK_NULL_HANDLE; if(__atomic_compare_exchange_n(&f,&z,*o,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED)){ nfetch++; break; } } break; } return r; }
+#ifdef LOCAL_MAC
+// Some DDGR shaders decorate arrays with a zero stride. Drop only those
+// invalid OpDecorate records and let Mesa infer the layout.
+static VkResult createModule(VkDevice d,const VkShaderModuleCreateInfo*c,const VkAllocationCallbacks*a,VkShaderModule*o){
+  auto create=D(vkCreateShaderModule);
+  const size_t count=c->codeSize/sizeof(u32);
+  const u32 *code=c->pCode;
+  if(count<5||code[0]!=0x07230203||c->codeSize%4)return create(d,c,a,o);
+  u32 *copy=nullptr;
+  size_t out=5;
+  for(size_t pos=5;pos<count;){
+    size_t words=code[pos]>>16;
+    if(!words||words>count-pos){free(copy);return create(d,c,a,o);}
+    if(code[pos]==((4u<<16)|71u)&&code[pos+2]==6&&code[pos+3]==0){
+      if(!copy){
+        copy=(u32*)malloc(c->codeSize);
+        if(!copy)return VK_ERROR_OUT_OF_HOST_MEMORY;
+        memcpy(copy,code,pos*sizeof(u32));
+      }
+    }else{
+      if(copy)memcpy(copy+out,code+pos,words*sizeof(u32));
+      out+=words;
+    }
+    pos+=words;
+  }
+  if(!copy)return create(d,c,a,o);
+  VkShaderModuleCreateInfo fixed=*c;
+  fixed.pCode=copy;
+  fixed.codeSize=out*sizeof(u32);
+  VkResult result=create(d,&fixed,a,o);
+  free(copy);
+  return result;
+}
+#else
+#define createModule D(vkCreateShaderModule)
+#endif
+API VkResult x_vkCreateShaderModule(VkDevice d,const VkShaderModuleCreateInfo*c,const VkAllocationCallbacks*a,VkShaderModule*o){ VkResult r=createModule(d,c,a,o); if(!r)for(size_t i=5;i+1<c->codeSize/4&&c->pCode[i]==0x20011;i+=2)if(c->pCode[i+1]==40){ for(auto&f:fetchers){ VkShaderModule z=VK_NULL_HANDLE; if(__atomic_compare_exchange_n(&f,&z,*o,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED)){ nfetch++; break; } } break; } return r; }
 API void x_vkDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks*a){ if(m&&nfetch)for(auto&f:fetchers)if(__atomic_load_n(&f,__ATOMIC_ACQUIRE)==m){ __atomic_store_n(&f,(VkShaderModule)VK_NULL_HANDLE,__ATOMIC_RELEASE); nfetch--; } D(vkDestroyShaderModule)(d,m,a); }
 API VkResult x_vkCreateGraphicsPipelines(VkDevice d,VkPipelineCache pc,u32 n,const VkGraphicsPipelineCreateInfo*ci,const VkAllocationCallbacks*a,VkPipeline*o){ if(!nfetch||n>16)return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o); VkGraphicsPipelineCreateInfo k[16]; VkPipelineColorBlendStateCreateInfo b[16]; for(u32 i=0;i<n;i++){ k[i]=ci[i]; bool reads=false; for(u32 j=0;j<k[i].stageCount;j++)if(k[i].pStages[j].stage==VK_SHADER_STAGE_FRAGMENT_BIT&&k[i].pStages[j].module)for(auto&f:fetchers)reads|=__atomic_load_n(&f,__ATOMIC_ACQUIRE)==k[i].pStages[j].module; if(reads&&k[i].pColorBlendState){ b[i]=*k[i].pColorBlendState; b[i].flags|=VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT; k[i].pColorBlendState=&b[i]; } } return D(vkCreateGraphicsPipelines)(d,pc,n,k,a,o); }
 

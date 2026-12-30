@@ -1,6 +1,26 @@
 import MetalKit
 @main struct MetalTests {
-    static func main(){
+    @MainActor static func checkPowerKey(){
+        let screen=MetalScreen(desktop:false)!
+        var fds:[Int32]=[-1,-1]
+        precondition(socketpair(AF_UNIX,SOCK_STREAM,0,&fds)==0)
+        screen.socketFD=fds[0]
+        defer { screen.finish(); close(fds[0]); close(fds[1]) }
+        func key(_ type:NSEvent.EventType)->NSEvent {
+            NSEvent.keyEvent(with:type,location:.zero,modifierFlags:[],timestamp:1,
+                             windowNumber:0,context:nil,characters:"",charactersIgnoringModifiers:"",
+                             isARepeat:false,keyCode:111)!
+        }
+        screen.keyDown(with:key(.keyDown))
+        screen.keyDown(with:key(.keyDown))
+        screen.keyUp(with:key(.keyUp))
+        var data=[Int32](repeating:0,count:16)
+        precondition(recv(fds[1],&data,64,MSG_DONTWAIT)==64)
+        precondition(data==[1,1,116,1,1,0,0,0,1,1,116,0,1,0,0,0])
+        print("F12 power key passed")
+    }
+    @MainActor static func main(){
+        checkPowerKey()
         let gpu=MTLCreateSystemDefaultDevice()!
         let r=LayerRenderer(gpu)!
         print("Metal compositor on",gpu.name)

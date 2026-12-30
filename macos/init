@@ -32,9 +32,16 @@ case "$cmd" in
     busybox sleep .3
     busybox mount -t ext4 /dev/vda /root || fail "Expected an ext4 root image"
     case "$cmd" in *grow=1*) resize2fs /dev/vda || fail "Cannot expand guest disk";; esac
+    echo 512 > /sys/block/vda/queue/read_ahead_kb
     busybox df -h /root
     ;;
 esac
+# msh passes all file descriptors for a Binder transaction through one
+# datagram queue before the receiver can consume them. Graphics batches
+# can exceed the Linux default of ten and stall both processes.
+if [ -w /proc/sys/net/unix/max_dgram_qlen ]; then
+    echo 512 >/proc/sys/net/unix/max_dgram_qlen
+fi
 /msh -d /root &
 busybox sleep .3
 busybox grep -q 'msh: ready' /run/rt.log || fail "Runtime helper did not start"
@@ -67,9 +74,19 @@ if [ -x /root/system/bin/init ]; then
     if [ -f "$xml" ]; then
         busybox sed -i "s|<dpi>[0-9]*</dpi>|<dpi>$dpi</dpi>|" "$xml"
     fi
+    # Use the guest's Skia backend. DDGR assumes Huawei GPU features
+    # that are unavailable on the local software Vulkan device.
+    graphics=/root/system/etc/param/graphic.para
+    if [ -f "$graphics" ]; then
+        busybox sed -i 's/^persist.rosen.disableddgr.enabled=.*/persist.rosen.disableddgr.enabled=1/' "$graphics" || fail "Graphics backend"
+    fi
+    # The app sandbox only exposes standard system library roots.
+    busybox mkdir -p /root/system/lib64/msh_mesa || fail "Mesa directory"
+    busybox mount -o bind /root/mesa /root/system/lib64/msh_mesa || fail "Mesa mount"
+    busybox mount -o remount,bind,ro /root/system/lib64/msh_mesa || fail "Read-only Mesa"
     for file in /root/system/etc/ld-musl-namespace-aarch64*.ini; do
         [ -f "$file" ] || continue
-        busybox sed -i '/namespace\..*\.lib\.paths *=/ { /:\/mesa/!s|$|:/mesa|; }' "$file"
+        busybox sed -i '/namespace\..*\.lib\.paths *=/ { /:\/system\/lib64\/msh_mesa/!s|$|:/system/lib64/msh_mesa|; }' "$file"
     done
     # Each overlay keeps a separate serial number across boots.
     if [ ! -s /root/.serial ]; then
@@ -97,7 +114,7 @@ if [ -x /root/system/bin/init ]; then
     busybox cp /gralloc.so /root/vendor/lib64/passthrough/indirect/libdisplay_buffer_vdi_impl.z.so
     busybox cp /vulkan.msh.so /root/vendor/lib64/passthrough/vulkan.msh.so
     busybox cp /cancel.so /root/mesa/cancel.so
-    export LD_LIBRARY_PATH=/mesa LP_NUM_THREADS=3
+    export LD_LIBRARY_PATH=/system/lib64/msh_mesa LP_NUM_THREADS=3 GALLIVM_PERF=nopt
     busybox touch /run/kmsg
     case "$cmd" in
       *diagnostic=1*)
@@ -112,6 +129,28 @@ if [ -x /root/system/bin/init ]; then
       *)
         busybox tail -f /run/kmsg | busybox grep -E 'All boot events are fired|Handle set param.*(lockscreen|launcher).ready' &;;
     esac
+    # Ark loads boot bytecode using relative system/framework paths.
+    target=/root/mnt/sandbox/chipset/system/framework
+    busybox mkdir -p "$target" || fail "Ark framework directory"
+    busybox mount -o bind /root/system/framework "$target" || fail "Ark framework"
+    busybox mount -o remount,bind,ro "$target" || fail "Read-only Ark framework"
+    # A slow first app scan can trigger Foundation's freeze watchdog while
+    # BMS is creating the primary account. Let the guest finish that work.
+    account=/root/data/service/el1/public/account/100/account_info.json
+    setup=/root/sys_prod/etc/param/darwin-setup.para
+    account_ready() {
+        busybox grep -q '"isCreateCompleted"[[:space:]]*:[[:space:]]*true' "$account" 2>/dev/null
+    }
+    busybox rm -f "$setup"
+    if ! account_ready && [ -d /root/sys_prod/etc/param ]; then
+        echo hiviewdfx.appfreeze.filter_bundle_name=foundation >"$setup"
+        (
+            until account_ready; do busybox sleep 5; done
+            busybox rm -f "$setup"
+            /msh /root /system/bin/param param set hiviewdfx.appfreeze.filter_bundle_name "" || echo 'Foundation filter will clear on reboot'
+            echo 'Primary account creation completed'
+        ) &
+    fi
     echo 'Starting HarmonyOS init'
     (
         while read -r line; do
@@ -122,7 +161,7 @@ if [ -x /root/system/bin/init ]; then
             fi
         done
     ) </dev/ttyAMA0 &
-    /msh 1/root /system/bin/init /bin/init --second-stage 0
+    PATH=/system/bin:/bin /msh 1/root /system/bin/init /bin/init --second-stage 0
     echo "init exited with status $?"
     busybox sleep 2
 elif [ -x /root/bin/busybox ]; then

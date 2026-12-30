@@ -1,20 +1,20 @@
 # Darwinmony for Apple silicon
 
-The Mac app starts with an empty library. Connect the Files drive and open Darwinmony in Applications. Select **+** or **Command-N**, name your VM, choose Phone or Desktop, set memory and storage and click **Create**. Play starts a local VM in a Metal window. No Android device is needed for this path.
+A new installation starts with an empty library. Connect the Files drive and open Darwinmony in Applications. Select **+** or **Command-N**, name your VM, choose Phone or Desktop, set memory and storage and click **Create**. Play starts a local VM in a Metal window. No Android device is needed for this path.
 
 - **Phone** uses the Pura 70 Pro+ 7.0.0.107 firmware at 720 × 1440.
 - **Desktop** uses the MateBook Pro 7.0.0.105 firmware at 1600 × 1000.
-- Select **Full Screen** to start in full screen. In the guest window press **Control-Option-G** to release the mouse and **Control-Command-F** to toggle full screen. Click inside Desktop to capture the mouse. Click or drag on Phone to send touch input. Use **Stop** in the library before ejecting Files. Stop requests a disk sync and powers off the VM. Save work first.
+- Select **Full Screen** to start in full screen. In the guest window press **Control-Option-G** to release the mouse and **Control-Command-F** to toggle full screen. Press **F12** (or **Fn-F12**) in the Metal window to send the guest power key. Click inside Desktop to capture the mouse. Click or drag on Phone to send touch input. Use **Stop** in the library before ejecting Files. Stop requests a disk sync and powers off the VM. Save work first.
 - Each machine has four virtual CPUs. The default allocation on this Mac is 6 GiB of memory and a 48 GiB disk. The disk grows with use. Allow memory for macOS and other VMs when running more than one.
 - **Android Device** is an optional separate USB viewer. It requires an Android device supported by upstream Droidmony with USB debugging approved. Left Option releases its captured mouse.
 
 ## Storage
 
-Keep the entire /Volumes/Files/Droidmony folder together. Images/Pura-107.qcow2 and Images/MateBook-105.qcow2 are shared base disks. Changing or moving these files can break every dependent VM. Each VMs/<UUID> folder holds machine.json and a writable System.qcow2 overlay. Back up both the base disks and the VM folders with the app closed. The app expects this drive name and the Homebrew tools on this Mac.
+Keep the entire /Volumes/Files/Droidmony folder together. Images/Pura-107.qcow2 and Images/MateBook-105.qcow2 are shared base disks. Changing or moving these files can break every dependent VM. Each VMs/<UUID> folder holds machine.json and a writable System.qcow2 overlay. For VMs provisioned from a local test snapshot, the backing chain also includes disks under Build. Keep these files together. To inspect dependencies with the VM stopped, use `qemu-img info --backing-chain` on its System.qcow2. Back up the entire chain and VM folders with the app closed. The app expects this drive name and the Homebrew tools on this Mac.
 
 ## How local startup works
 
-QEMU runs an Alpine Linux ARM64 kernel through Apple's Hypervisor framework. Inside the VM, the upstream msh runtime starts the adjusted HarmonyOS userspace from a growing ext4 filesystem. Mesa Lavapipe executes guest Vulkan commands on CPU. A private virtio serial connection transfers layers to the Mac. A Metal shader on the Mac GPU handles scaling, clipping, rotation, blending and presentation. Guest timing targets 120 Hz. Actual frame rates depend on the guest, transport and connected display. If Metal is unavailable the app can fall back to the QEMU Cocoa framebuffer at 60 Hz with Control-Option-G and Command-F shortcuts. The VM has no network, audio device, or access to Mac files outside its virtual disk. This is experimental and does not boot Huawei's hardware kernel.
+QEMU runs an Alpine Linux ARM64 kernel through Apple's Hypervisor framework. Inside the VM, the upstream msh runtime starts the adjusted HarmonyOS userspace from a growing ext4 filesystem. The VM uses the Skia backend. During primary account creation the VM temporarily excludes Foundation from the guest freeze watchdog to allow the first bundle scan to finish. It removes the exception after the guest reports completion. Mesa Lavapipe executes guest Vulkan commands on CPU. A private virtio serial connection transfers layers to the Mac. A Metal shader on the Mac GPU handles scaling, clipping, rotation, blending and presentation. Guest timing targets 120 Hz. Actual frame rates depend on the guest, transport and connected display. If Metal is unavailable the app can fall back to the QEMU Cocoa framebuffer at 60 Hz with Control-Option-G and Command-F shortcuts. The VM has no network, audio device, or access to Mac files outside its virtual disk. This is experimental and does not boot Huawei's hardware kernel.
 
 ## Building
 
@@ -60,7 +60,7 @@ Inspect serial.log and either metal.png or display.ppm. The Metal probe samples 
 
 ## Verification on Apple M4
 
-The upstream suite passed 53 tests. Both recovery shells ran locally. Guest ARM64 smoke tests verified both framebuffer resolutions and a separate Vulkan probe produced a red test frame. Metal readback tests verify channel order, padded rows, rotation, cropping and overlay composition. A transport test sent 60 synthetic frames at each size and returned an input event. Full interactive startup and sustained 120 FPS remain unverified.
+The upstream suite passed 53 tests. Both recovery shells ran locally. Guest ARM64 smoke tests verified both framebuffer resolutions and a separate Vulkan probe produced a red test frame. Metal readback tests verify channel order, padded rows, rotation, cropping and overlay composition. A transport test sent 60 synthetic frames at each size and returned an input event. In isolated boot tests both editions completed primary account creation, retained it on reboot and rendered the HarmonyOS setup interface. Phone touch and Desktop mouse clicks opened language selection. The Phone welcome background showed colored stripes. Cold starts can take several minutes on a hard drive, with a black display during startup. If setup restarts, wait for it to reload. Full use after setup and sustained 120 FPS remain unverified.
 
 ## Credits
 
