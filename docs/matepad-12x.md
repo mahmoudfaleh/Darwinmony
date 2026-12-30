@@ -1,5 +1,5 @@
 # MatePad 12 X GPU investigation
-> The current branch builds [Malemony display test V3](malemony.md). The probe instructions below describe earlier builds.
+> The current branch builds [Malemony V4](malevk.md). The probe instructions below describe earlier builds.
 
 This branch starts from Droidmony d6d990b. It retains the upstream Android application and graphics drivers. There is no verified MatePad 12 X GPU backend yet.
 

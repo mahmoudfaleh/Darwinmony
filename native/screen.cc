@@ -178,7 +178,25 @@ static void wifi_reset(){
 }
 // how bright HarmonyOS wants the panel; -1 when it has ended
 static const int LF=eventfd(0,02000000); static int lit_n=-1; static void lit(int n){ __atomic_store_n(&lit_n,n,__ATOMIC_RELEASE); u64 o=1; write(LF,&o,8); }
-static void*serve(void*p){ int s=(int)(long)p; DMsg*m=new DMsg; Snd*snd=nullptr; int fds[D_MAXL+1]; for(;;){ int n=get(s,*m,fds,D_MAXL+1); if(n<0)break; if(m->type==D_MALEMONY){
+static void*serve(void*p){ int s=(int)(long)p; DMsg*m=new DMsg; Snd*snd=nullptr; int fds[D_MAXL+1]; for(;;){ int n=get(s,*m,fds,D_MAXL+1); if(n<0)break; if(m->type==D_MALEMONY_GPU){
+    // Resolve a guest-owned descriptor to a pinned Android allocation.
+    // Never accept a process address or a bare inode from the client.
+    u64 st[32];
+    Buf*b=n==1&&!access("/dev/hvgr0",6)&&!fstat(fds[0],st)?buf_get(st[1],1):nullptr;
+    if(b){
+      int mem=pixels(AHardwareBuffer_getNativeHandle(b->b));
+      u64 actual[32];
+      if(mem>=0&&!fstat(mem,actual)&&actual[0]==st[0]&&actual[1]==st[1]){
+        void*lib=dlopen("libmalemony.so",2);
+        auto run=lib?(void(*)(int,void*,u32,u32))dlsym(lib,"malemony_render"):nullptr;
+        if(run)run(s,b->b,b->w,b->h);
+        if(lib)dlclose(lib);
+      }
+      buf_drop(st[1],1,false);
+    }
+    for(int i=0;i<n;i++)close(fds[i]);
+    break;
+  } else if(m->type==D_MALEMONY){
     for(int i=0;i<n;i++)close(fds[i]);
     if(!access("/dev/hvgr0",6)){
       void*lib=dlopen("libmalemony.so",2);

@@ -6,21 +6,25 @@ out=$(mktemp -d)
 echo "Build directory $out"
 mkdir -p "$out/lib/arm64-v8a" "$out/classes"
 if [ -n "${ECJ:-}" ]; then
-    java -jar "$ECJ" -8 -proc:none -bootclasspath "$ANDROID_JAR:$BT/core-lambda-stubs.jar" -d "$out/classes" Check.java
+    java -jar "$ECJ" -8 -proc:none -bootclasspath "$ANDROID_JAR:$BT/core-lambda-stubs.jar" -d "$out/classes" Check.java Guest.java
 else
-    javac -source 8 -target 8 -bootclasspath "$ANDROID_JAR:$BT/core-lambda-stubs.jar" -d "$out/classes" Check.java
+    javac -source 8 -target 8 -bootclasspath "$ANDROID_JAR:$BT/core-lambda-stubs.jar" -d "$out/classes" Check.java Guest.java
 fi
 "$BT/d8" --lib "$ANDROID_JAR" --min-api 31 --output "$out" "$out"/classes/org/darwinmony/probe/*.class
 "$BT/aapt" package -M AndroidManifest.xml -I "$ANDROID_JAR" -F "$out/base.apk"
-"$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang++" \
-  -std=c++17 -O2 -fPIC -shared -static-libstdc++ -Wl,-z,max-page-size=16384 -s \
-  -DSYSTEM_NEW -I../../protocol -I../../drivers -Wl,--no-undefined -fno-sized-deallocation \
-  probe.cpp host.cc client.cc -llog -lnativewindow -laaudio -lmediandk -landroid -lvulkan -lEGL -lGLESv2 -o "$out/lib/arm64-v8a/libprobe.so"
-"$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang++" -std=c++20 -O2 -shared -fPIC -fno-exceptions -nostdlib++ -I../../protocol -Wl,-z,max-page-size=16384 -Wl,--no-undefined ../../native/malemony.cc -lvulkan -o "$out/lib/arm64-v8a/libmalemony.so"
+cxx="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang++"
+compile(){
+    "$cxx" -std=c++17 -O2 -fPIC -shared -fno-exceptions -nostdlib++ -Wl,-z,max-page-size=16384 -s \
+      -I../../protocol -I../../drivers -Wl,--no-undefined -fno-sized-deallocation "$@"
+}
+libs="$out/lib/arm64-v8a"
+compile host.cc surface.cc -llog -lnativewindow -laaudio -lmediandk -landroid -o "$libs/libscreen_test.so"
+compile client.cc -o "$libs/libguest.so"
+compile ../../native/malemony.cc ../../native/malevk/render.cc -landroid -lvulkan -o "$libs/libmalemony.so"
 cd "$out"
 zip -q base.apk classes.dex lib/arm64-v8a/*.so
 "$BT/zipalign" -p 4 base.apk aligned.apk
 if [ -n "${PROBE_KEY:-}" ]; then cp "$PROBE_KEY" test.p12; else keytool -genkeypair -keystore test.p12 -storepass android -alias test -keyalg RSA -validity 365 -dname CN=LocalProbe; fi
-"$BT/apksigner" sign --ks test.p12 --ks-pass pass:android --out MatePad-GPU.apk aligned.apk
-"$BT/apksigner" verify --verbose MatePad-GPU.apk
-"$BT/aapt" dump badging MatePad-GPU.apk
+"$BT/apksigner" sign --ks test.p12 --ks-pass pass:android --out Malemony-v4.apk aligned.apk
+"$BT/apksigner" verify --verbose Malemony-v4.apk
+"$BT/aapt" dump badging Malemony-v4.apk

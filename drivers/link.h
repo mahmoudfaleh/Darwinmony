@@ -19,6 +19,7 @@
 #include <sys/un.h>
 #include <sched.h>
 #include <time.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <dlfcn.h>
 #ifdef SYSTEM_NEW

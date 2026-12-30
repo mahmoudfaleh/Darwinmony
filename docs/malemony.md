@@ -1,4 +1,5 @@
 # Malemony on the Maleoon 920A
+> The V3 tablet test passed. For the current build see [V4 forwarding](malevk.md).
 
 The LRT-W09 running HarmonyOS 4.3 exposed API 31, Vulkan 1.3 and hvgr0.
 The V2 tablet run passed Android buffer transfer, Vulkan import, sync file

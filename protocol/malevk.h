@@ -1,0 +1,44 @@
+#pragma once
+#include "disp.h"
+#include <string.h>
+
+// One complete primary command buffer per SOCK_SEQPACKET record.
+// No pointers, native handles or driver-specific structures cross the wire.
+namespace malevk {
+enum Opcode : u32 { Begin=1, Bind, Viewport, Scissor, Push, Draw, End };
+constexpr u32 Magic=0x314b564d, MaxOps=128;
+struct Op { u32 code; u32 data[16]; };
+struct Batch {
+    u32 magic, count, width, height;
+    Op ops[MaxOps];
+    u32 bytes()const { return 16+count*sizeof(Op); }
+};
+static_assert(sizeof(Op)==68 && sizeof(Batch)==16+68*MaxOps);
+struct PushData { float pos[3][4], color[4]; };
+static_assert(sizeof(PushData)==64);
+inline bool valid(const Batch& b,u32 bytes,u32 w,u32 h){
+    if(bytes<16 || b.magic!=Magic || !w || !h || w>16384 || h>16384 ||
+       b.width!=w || b.height!=h || b.count<2 || b.count>MaxOps ||
+       bytes!=b.bytes() || b.ops[0].code!=Begin || b.ops[b.count-1].code!=End) return false;
+    unsigned state=0;
+    for(u32 i=0;i<b.count;i++){
+        const Op& op=b.ops[i];
+        auto d=op.data;
+        switch(op.code){
+        case Begin: if(i)return false; break;
+        case Bind: if(d[0]!=1)return false; state|=1; break;
+        case Viewport: case Scissor:
+            if(!d[2] || !d[3] || d[0]>=w || d[1]>=h || d[2]>w-d[0] || d[3]>h-d[1])return false;
+            state|=op.code==Viewport?2:4; break;
+        case Push: state|=8; break;
+        case Draw: if(state!=15 || d[0]!=3 || d[1]!=1 || d[2] || d[3])return false; break;
+        case End: if(i+1!=b.count)return false; break;
+        default: return false;
+        }
+        if(op.code==Push || op.code==Begin)
+            for(unsigned k=0;k<(op.code==Push?16u:4u);k++)
+                if((d[k]&0x7fffffff)>0x41800000)return false; // finite, magnitude <=16
+    }
+    return true;
+}
+}

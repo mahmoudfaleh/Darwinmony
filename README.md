@@ -2,7 +2,7 @@
 
 This branch is for identifying a compatible GPU path on a **physical MatePad 12 X**. It starts from [NarYuki’s Droidmony at d6d990b](https://github.com/NarYuki/Droidmony/blob/d6d990ba744983a564f307236603b6936e098500/README.md) and keeps its Android host and guest drivers. For the Apple silicon VM, use [MacOS](https://github.com/mahmoudfaleh/Darwinmony/tree/MacOS).
 
-The Android host passed the hardware buffer import and sync file tests on a 2025 MatePad 12 X. This branch adds experimental Vulkan release fences to the Darwinmony composer. Guest Vulkan rendering still requires a driver bridge. See the [Malemony test instructions](docs/malemony.md).
+The Maleoon 920A tablet passed V3 composition and 96 release-fence checks. V4 moves Vulkan draw commands between processes using a limited graphics profile. See [Malemony forwarding and test instructions](docs/malevk.md). The general guest Vulkan ICD is still incomplete.
 
 ## Get started
 
