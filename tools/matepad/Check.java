@@ -42,7 +42,7 @@ public class Check extends Activity implements SurfaceHolder.Callback {
     private static boolean started;
     private static volatile String result="Waiting for surface…";
     private TextView report;
-    private static final String title="Malemony · Textured rendering 5\n";
+    private static final String title="Malemony · Dual textures 6\n";
     private final Runnable refresh=new Runnable(){
         public void run(){
             report.setText(title+result);
@@ -67,7 +67,7 @@ public class Check extends Activity implements SurfaceHolder.Callback {
         });
         panel.addView(copy);
         TextView hint=new TextView(this);
-        hint.setText("Look for cyan and pink checkered triangles on navy. Keep this screen open.");
+        hint.setText("Look for a cyan checkerboard triangle and a pink striped triangle on navy. Keep this screen open.");
         panel.addView(hint);
         SurfaceView preview=new SurfaceView(this);
         panel.addView(preview,-1,(int)(160*getResources().getDisplayMetrics().density));

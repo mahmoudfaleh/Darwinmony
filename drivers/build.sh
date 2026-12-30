@@ -21,6 +21,7 @@ names libutils.z.so _ZN4OHOS7RefBaseC2Ev _ZN4OHOS7RefBase12IncStrongRefEPKv
 # Explicit guest forwarding library. Not registered as a general Vulkan ICD.
 $F -c drivers/vulkan/malevk-guest.cc -o $T/malevk.o
 $L -soname libmalevk.so --no-undefined $T/malevk.o $S/lib/libc.so -o $O/passthrough/libmalevk.so
+cp drivers/vulkan/malevk_icd.json "$O/passthrough/malevk_icd.json"
 
 # screen, sound, video
 driver() { $F -DSYSTEM_NEW -fno-sized-deallocation -c drivers/$1.cc -o $T/${1##*/}.o; $L -soname ${2##*/} --no-undefined $T/${1##*/}.o $T/libhilog.so $T/libc++.so $S/lib/libc.so -o $O/$2; }

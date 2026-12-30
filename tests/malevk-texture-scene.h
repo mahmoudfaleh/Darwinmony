@@ -3,6 +3,12 @@
 #include "../protocol/malevk-texture.h"
 #include "malevk-scene.h"
 namespace malevk {
+static const u32 textureVs[]={
+#include "../native/malevk/texture.vert.inc"
+};
+static const u32 textureFs[]={
+#include "../native/malevk/texture.frag.inc"
+};
 inline VkResult checker(Loader& l,u32 edge=64){
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     VkShaderModule v{},f{};

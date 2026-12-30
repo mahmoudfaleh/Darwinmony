@@ -1,7 +1,7 @@
 #include <initializer_list>
 #include "../../drivers/display/composer.cc"
 
-#include "../../tests/malevk-texture-scene.h"
+#include "../../tests/malevk-dual.h"
 #include <jni.h>
 
 extern "C" int HiLogPrint(int,int,unsigned,const char*,const char*,...){ return 0; }
@@ -28,7 +28,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_darwinmony_probe_Guest_run(
     {
         malevk::Loader loader;
         if(auto r=loader.open(h.fd,h.width,h.height,graphics))return fail("guest loader or host initialization",r);
-        if(auto r=malevk::checker(loader))return fail("shader and texture upload",r);
+        if(auto r=malevk::dual(loader))return fail("shader and texture upload",r);
         if(auto r=scene(loader.p,h.width,h.height))return fail("textured draw",r);
     }
     DMsg msg{}; msg.type=D_MALEMONY;
@@ -44,5 +44,5 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_darwinmony_probe_Guest_run(
     bool ok=signaled(fd,5000);
     close(fd);
     close(h.fd);
-    return text(ok?"PASS · guest loader + shader modules\nPASS · mapped RGBA texture upload\nPASS · 2 remote textured draws\nPASS · composer release fence":"FAIL · presentation timeout");
+    return text(ok?"PASS · ICD negotiation + attached device\nPASS · 2 bound RGBA images + shader modules\nPASS · 2 remote textured draws\nPASS · composer release fence":"FAIL · presentation timeout");
 }

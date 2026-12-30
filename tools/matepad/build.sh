@@ -21,11 +21,11 @@ libs="$out/lib/arm64-v8a"
 compile host.cc surface.cc -llog -lnativewindow -laaudio -lmediandk -landroid -o "$libs/libscreen_test.so"
 compile ../../drivers/vulkan/malevk-guest.cc -fvisibility=hidden -Wl,-Bsymbolic -o "$libs/libmalevk.so"
 compile client.cc -ldl -o "$libs/libguest.so"
-compile ../../native/malemony.cc ../../native/malevk/render.cc -landroid -lvulkan -o "$libs/libmalemony.so"
+NDK="$NDK" sh ../../native/malevk/build.sh "$libs/libmalemony.so"
 cd "$out"
 zip -q base.apk classes.dex lib/arm64-v8a/*.so
 "$BT/zipalign" -p 4 base.apk aligned.apk
 if [ -n "${PROBE_KEY:-}" ]; then cp "$PROBE_KEY" test.p12; else keytool -genkeypair -keystore test.p12 -storepass android -alias test -keyalg RSA -validity 365 -dname CN=LocalProbe; fi
-"$BT/apksigner" sign --ks test.p12 --ks-pass pass:android --out Malemony-v5.apk aligned.apk
-"$BT/apksigner" verify --verbose Malemony-v5.apk
-"$BT/aapt" dump badging Malemony-v5.apk
+"$BT/apksigner" sign --ks test.p12 --ks-pass pass:android --out Malemony-v6.apk aligned.apk
+"$BT/apksigner" verify --verbose Malemony-v6.apk
+"$BT/aapt" dump badging Malemony-v6.apk

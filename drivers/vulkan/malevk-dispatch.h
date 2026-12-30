@@ -23,6 +23,7 @@ struct Profile {
     PFN_vkQueueSubmit submit;
 };
 struct Context {
+    void* loaderDispatch=nullptr;
     Recorder recorder;
     int socket=-1;
     u32 w=0,h=0;

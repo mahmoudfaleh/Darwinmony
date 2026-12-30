@@ -1,6 +1,7 @@
 // Explicit device bootstrap until native surface and instance discovery exist.
 // Only the guest loader opens this DSO. It never substitutes the Android ICD.
 #include "malevk-session.h"
+#include <vulkan/vk_icd.h>
 #include "malevk-dispatch.h"
 #include "malevk-texture.h"
 
@@ -16,6 +17,16 @@ struct Slot {
 struct Guest {
     Context context;
     Session session;
+    Profile* owner=nullptr;
+    struct Image {
+        u64 token,memory;
+        u32 offset,w,h;
+        u32 bytes()const{return w*h*4;}
+    } images[16]{};
+    Image* image(VkImage h){
+        for(auto& i:images)if(h&&i.token==u64(h))return &i;
+        return nullptr;
+    }
     Slot memory[16],modules[8];
     u64 serial=0;
     u32 used=0;
@@ -81,6 +92,16 @@ void VKAPI_CALL destroyShader(VkDevice d,VkShaderModule handle,const VkAllocatio
     auto g=guest(d);
     if(auto m=g->find(g->modules,u64(handle)))m->reset();
 }
+VkResult transmit(Guest* g,const Upload& packet){
+    if(!packet.valid(packet.bytes()))return VK_ERROR_FEATURE_NOT_PRESENT;
+    ssize_t n;
+    do n=send(g->session.s,&packet,packet.bytes(),MSG_NOSIGNAL);while(n<0&&errno==EINTR);
+    if(n!=packet.bytes())return VK_ERROR_DEVICE_LOST;
+    int32_t result;
+    do n=recv(g->session.s,&result,sizeof result,MSG_TRUNC);while(n<0&&errno==EINTR);
+    return n==sizeof result?VkResult(result):VK_ERROR_DEVICE_LOST;
+}
+#include "malevk-images.h"
 VkResult VKAPI_CALL upload(VkDevice d,VkShaderModule vs,VkShaderModule fs,VkDeviceMemory memory,u32 offset,u32 width,u32 height){
     auto g=guest(d);
     auto v=g->find(g->modules,u64(vs)),f=g->find(g->modules,u64(fs)),m=g->find(g->memory,u64(memory));
@@ -92,13 +113,7 @@ VkResult VKAPI_CALL upload(VkDevice d,VkShaderModule vs,VkShaderModule fs,VkDevi
     memcpy(packet.data,v->data,v->size);
     memcpy(packet.data+v->size/4,f->data,f->size);
     memcpy(packet.data+(v->size+f->size)/4,(char*)m->data+offset,width*height*4);
-    if(!packet.valid(packet.bytes()))return VK_ERROR_FEATURE_NOT_PRESENT;
-    ssize_t n;
-    do n=send(g->session.s,&packet,packet.bytes(),MSG_NOSIGNAL);while(n<0&&errno==EINTR);
-    if(n!=packet.bytes())return VK_ERROR_DEVICE_LOST;
-    int32_t result;
-    do n=recv(g->session.s,&result,sizeof result,MSG_TRUNC);while(n<0&&errno==EINTR);
-    return n==sizeof result?VkResult(result):VK_ERROR_DEVICE_LOST;
+    return transmit(g,packet);
 }
 }
 EXPORT VkResult malevkOpenEndpoint(int fd,int endpoint,u32 w,u32 h,malevk::Profile* profile){
@@ -107,6 +122,7 @@ EXPORT VkResult malevkOpenEndpoint(int fd,int endpoint,u32 w,u32 h,malevk::Profi
     if(!g)return VK_ERROR_OUT_OF_HOST_MEMORY;
     VkResult r=g->session.open(fd,endpoint);
     if(r){delete g;return r;}
+    set_loader_magic_value(g);
     g->context.socket=g->session.s;
     g->context.w=w;g->context.h=h;
     *profile=g->context.profile();
@@ -121,10 +137,27 @@ EXPORT void malevkClose(malevk::Profile* profile){
     delete reinterpret_cast<Guest*>(profile->cmd);
     *profile={};
 }
+static void VKAPI_CALL destroyDevice(VkDevice d,const VkAllocationCallbacks*){
+    if(d&&guest(d)->owner)malevkClose(guest(d)->owner);
+}
+static void VKAPI_CALL getQueue(VkDevice d,u32 family,u32 index,VkQueue* out){
+    *out=(family||index)?VK_NULL_HANDLE:VkQueue(d);
+}
+static VkResult VKAPI_CALL deviceIdle(VkDevice){return VK_SUCCESS;}
+static VkResult VKAPI_CALL queueIdle(VkQueue){return VK_SUCCESS;}
 EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,const char* name){
     if(!d||!name)return nullptr;
 #define ENTRY(n,fn) if(!strcmp(name,#n)){PFN_##n typed=fn;return (PFN_vkVoidFunction)typed;}
     ENTRY(vkGetDeviceProcAddr,vkGetDeviceProcAddr)
+    ENTRY(vkDestroyDevice,destroyDevice)
+    ENTRY(vkGetDeviceQueue,getQueue)
+    ENTRY(vkDeviceWaitIdle,deviceIdle)
+    ENTRY(vkQueueWaitIdle,queueIdle)
+    ENTRY(vkCreateImage,createImage)
+    ENTRY(vkDestroyImage,destroyImage)
+    ENTRY(vkGetImageMemoryRequirements,requirements)
+    ENTRY(vkGetImageSubresourceLayout,subresource)
+    ENTRY(vkBindImageMemory,bindImage)
     ENTRY(vkAllocateMemory,allocate)
     ENTRY(vkFreeMemory,drop)
     ENTRY(vkMapMemory,map)
@@ -142,6 +175,8 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,c
     ENTRY(vkEndCommandBuffer,Context::end)
     ENTRY(vkQueueSubmit,Context::submit)
 #undef ENTRY
+    if(!strcmp(name,"malevkUploadImages"))return (PFN_vkVoidFunction)uploadImages;
     if(!strcmp(name,"malevkUploadTexture"))return (PFN_vkVoidFunction)upload;
     return nullptr;
 }
+#include "malevk-icd.h"

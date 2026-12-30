@@ -1,6 +1,7 @@
-#include "malevk-texture-scene.h"
+#include "malevk-dual.h"
 #include "../native/malevk/render.cc"
 #include <cassert>
+#include <initializer_list>
 #include <thread>
 #include <unistd.h>
 #include <cstdio>
@@ -60,12 +61,34 @@ int main(int argc,char** argv){
         VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         ci.codeSize=19;ci.pCode=textureFs;
         assert(l.create(l.device,&ci,nullptr,&shader)==VK_ERROR_FEATURE_NOT_PRESENT);
+        {
+            Pair p{l};
+            assert(!p.prepare());
+            assert(l.bindImage(l.device,p.images[0],p.memory,0)!=VK_SUCCESS);
+            VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+            ci.imageType=VK_IMAGE_TYPE_2D;ci.extent={64,64,1};ci.format=VK_FORMAT_R8G8B8A8_UNORM;
+            ci.arrayLayers=ci.mipLevels=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;
+            ci.tiling=VK_IMAGE_TILING_LINEAR;ci.usage=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+            ci.initialLayout=VK_IMAGE_LAYOUT_PREINITIALIZED;
+            VkImage extra{};
+            assert(!l.createImage(l.device,&ci,nullptr,&extra));
+            for(u32 offset:{1u,0u,32768u})assert(l.bindImage(l.device,extra,p.memory,offset)!=VK_SUCCESS);
+            l.destroyImage(l.device,extra,nullptr);
+            l.freeMemory(l.device,p.memory,nullptr);p.memory={};
+            assert(p.upload()!=VK_SUCCESS);
+        }
         assert(checker(l,129)==VK_ERROR_FEATURE_NOT_PRESENT);
         for(unsigned i=0;i<20;i++){
             assert(!checker(l,i%2?64:128));
             assert(!scene(l.p,256,128));
             assert(!scene(l.p,256,128));
         }
+#ifdef TEST_DUAL
+        for(u32 edge:{128u,63u,64u}){
+            assert(!dual(l,edge));
+            assert(!scene(l.p,256,128));
+        }
+#endif
     }
     t.join();
     VkImageSubresource sub{VK_IMAGE_ASPECT_COLOR_BIT,0,0};
@@ -77,7 +100,12 @@ int main(int argc,char** argv){
     assert(!vkInvalidateMappedMemoryRanges(host.dev,1,&range));
     auto pixel=[&](int x,int y){return (unsigned char*)ptr+layout.offset+layout.rowPitch*y+x*4;};
     assert(pixel(85,64)[1]==64 && pixel(100,64)[1]==255);
+#ifdef TEST_DUAL
+    assert(pixel(169,64)[0]==255 && pixel(180,64)[0]==255 && pixel(169,74)[0]==64);
+    puts("Dual texture samples and aligned image bindings passed");
+#else
     assert(pixel(169,64)[0]==255 && pixel(180,64)[0]==64);
+#endif
     assert(pixel(1,1)[2]==33);
     vkUnmapMemory(host.dev,host.mem);
     puts("Dynamic loader, resource bounds, 20 texture replacements, 40 submissions and checker samples passed");

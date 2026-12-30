@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-for stage in flat.vert flat.frag texture.vert texture.frag; do
+for stage in flat.vert flat.frag texture.vert texture.frag dual.frag; do
   "$NDK/shader-tools/linux-x86_64/glslc" -O -mfmt=num "$stage" -o "$stage.inc"
 done

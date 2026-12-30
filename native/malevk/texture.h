@@ -35,7 +35,7 @@ struct Texture {
         }
         return VK_ERROR_FEATURE_NOT_PRESENT;
     }
-    VkResult init(VkDevice d,const VkPhysicalDeviceMemoryProperties& mp,const Upload& u){
+    VkResult init(VkDevice d,const VkPhysicalDeviceMemoryProperties& mp,const Upload& u,u32 index){
         dev=d; w=u.width; h=u.height;
         VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bc.size=w*h*4; bc.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
@@ -46,7 +46,7 @@ struct Texture {
         CHECK(vkBindBufferMemory(dev,staging,host,0));
         void* dst;
         CHECK(vkMapMemory(dev,host,0,VK_WHOLE_SIZE,0,&dst));
-        memcpy(dst,u.data+(u.vsBytes+u.fsBytes)/4,bc.size);
+        memcpy(dst,u.data+(u.vsBytes+u.fsBytes)/4+index*w*h,bc.size);
         VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,nullptr,host,0,VK_WHOLE_SIZE};
         VkResult flush=vkFlushMappedMemoryRanges(dev,1,&range);
         vkUnmapMemory(dev,host);
@@ -66,18 +66,25 @@ struct Texture {
         VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         si.addressModeU=si.addressModeV=si.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         CHECK(vkCreateSampler(dev,&si,nullptr,&sampler));
-        VkDescriptorSetLayoutBinding binding{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
-        VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,1,&binding};
+        pending=true;
+        return VK_SUCCESS;
+    }
+    VkResult descriptors(Texture* textures,u32 count){
+        VkDescriptorSetLayoutBinding bindings[2]{};
+        for(u32 i=0;i<count;i++)
+            bindings[i]={i,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
+        VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,count,bindings};
         CHECK(vkCreateDescriptorSetLayout(dev,&lc,nullptr,&layout));
-        VkDescriptorPoolSize size{binding.descriptorType,1};
+        VkDescriptorPoolSize size{bindings[0].descriptorType,count};
         VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,nullptr,0,1,1,&size};
         CHECK(vkCreateDescriptorPool(dev,&pc,nullptr,&pool));
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,nullptr,pool,1,&layout};
         CHECK(vkAllocateDescriptorSets(dev,&ai,&set));
-        VkDescriptorImageInfo info{sampler,view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,0,0,1,binding.descriptorType,&info};
-        vkUpdateDescriptorSets(dev,1,&write,0,nullptr);
-        pending=true;
+        for(u32 i=0;i<count;i++){
+            VkDescriptorImageInfo info{textures[i].sampler,textures[i].view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,i,0,1,bindings[i].descriptorType,&info};
+            vkUpdateDescriptorSets(dev,1,&write,0,nullptr);
+        }
         return VK_SUCCESS;
     }
     void transfer(VkCommandBuffer cmd){
