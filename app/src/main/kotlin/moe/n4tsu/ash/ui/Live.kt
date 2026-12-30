@@ -47,7 +47,7 @@ class Live(private val c: Context) {
     fun stage(id: String): Stage { pending[id]?.let { return it.first }; val s = states[id] ?: return Stage.OFF; return if (s.stage == Stage.OFF) (if ((running[id] ?: 0) > 0) Stage.STOPPING else Stage.OFF) else s.stage }
     fun on(id: String) = stage(id) != Stage.OFF
     /** HarmonyOS answers commands. */
-    fun answers(id: String) = stage(id).let { it == Stage.READY || it == Stage.PICTURE || it == Stage.GRAPHICS }
+    fun answers(id: String) = stage(id).let { it == Stage.READY || it == Stage.PICTURE || it == Stage.GRAPHICS || it == Stage.DISPLAY }
     fun other(id: String) = devices.firstOrNull { it.id != id && on(it.id) }
 
     fun set(id: String, k: String, v: String) { val s = Store.change(c, id, k, v); devices = devices.map { if (it.id == id) Device(id, s) else it }; if (k == Settings.CAMERA || k == Settings.LOOK || k == Settings.STRENGTH) if (running.containsKey(id)) Store.colours(c, s) }

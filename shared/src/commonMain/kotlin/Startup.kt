@@ -22,6 +22,8 @@ class Startup {
     private val own = HashMap<String, Int>(); private val shot = HashMap<String, Int>()
     /** HarmonyOS has said that it is up, or its lock screen or home screen stands: what ends after that is no matter of the start. */
     var up = false; private set
+    // Lock screen readiness ends crash detection but more milestones can follow.
+    var completed = false; private set
     /** The start cannot succeed; the first such reason. */
     var fault: Fault? = null; private set
     /** The last program needed for a picture that ended by itself, also if it was only once. */
@@ -37,7 +39,7 @@ class Startup {
     private fun one(e: String) {
         begun.find(e)?.let { program = it.groupValues[1]; started += program; return }
         awaited.find(e)?.let { wanted += it.groupValues[1]; return }
-        if ("All boot events are fired" in e) { up = true; return }
+        if ("All boot events are fired" in e) { up = true; completed = true; return }
         mark.find(e)?.let { val n = it.groupValues[1]; reached += n; if (n == "lockscreen.ready" || n == "launcher.ready") up = true; return }
         val x = ended.find(e) ?: return; val (n, how, k) = x.destructured; if (up || n !in vital || how == "code" && k == "0" || how == "signal" && k == "15") return
         val line = "$n: $how $k"; val killed = how == "signal" && k == "9"; val c = (if (killed) shot else own).let { m -> ((m[n] ?: 0) + 1).also { m[n] = it } }; val f = Fault(if (killed) Fault.Kind.KILLED else Fault.Kind.CRASH, n, "$how $k", listOf(line))

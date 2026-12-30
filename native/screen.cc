@@ -69,21 +69,40 @@ static bool layer(Tx*t,u32 i,const DLayer&d,int*fence){
   }
   return true;
 }
+// Protected by sl. Keep the first submission alive briefly while Android attaches the surface.
+static bool received, dropped, rejected;
+static void picture(u32 layers){
+  u64 n=__atomic_add_fetch(&frames,1,__ATOMIC_RELAXED);
+  if(n==1)LOG("first picture: %u layers",layers);
+  timespec x; clock_gettime(1,&x);
+  __atomic_store_n(&pulse,((u64)x.s*1000000+(u64)x.n/1000)<<20|(n&0xfffff),__ATOMIC_RELAXED);
+}
 // The picture goes to Android only when the GPU has finished it: with the fence alone the panel showed pictures that were still being drawn (flicker that no recording shows).
 static void show(DMsg&m,int*fds,int nf){ for(int i=0;i<nf;i++){ pollfd q={fds[i],1,0}; poll(&q,1,1000); }
   if(pace&&pace*2<=HZ){ static u64 before; timespec x; clock_gettime(1,&x); u64 at=(u64)x.s*1000000000+(u64)x.n,next=before+1000000000/(u32)pace; if(next>at&&next-at<100000000){ usleep((u32)((next-at)/1000)); at=next; } before=at; } // small, in the app's pages: HarmonyOS waits with the next picture until this one was taken
-  sl.lock(); if(!visible||!root){ sl.unlock(); for(int i=0;i<nf;i++)close(fds[i]); tell(D_DONE,m.seq); return; }
-  Tx*t=ASurfaceTransaction_create(); Flight*f=new Flight; f->seq=m.seq; bool used[D_MAXL+1]={}; if(m.n>D_MAXL)m.n=D_MAXL; if(!frames++)LOG("first picture: %u layers",m.n); { timespec x; clock_gettime(1,&x); __atomic_store_n(&pulse,((u64)x.s*1000000+(u64)x.n/1000)<<20|(frames&0xfffff),__ATOMIC_RELAXED); } now_n=m.n; memcpy(now_l,m.l,m.n*sizeof(DLayer));
+  sl.lock();
+  if(!received && m.n){
+    received=true;
+    for(int retry=0; (!visible||!root) && retry<30; retry++){
+      sl.unlock(); usleep(10000); sl.lock();
+    }
+  }
+  if(!visible||!root){ if(m.n)dropped=true; sl.unlock(); for(int i=0;i<nf;i++)close(fds[i]); tell(D_DONE,m.seq); return; }
+  Tx*t=ASurfaceTransaction_create(); Flight*f=new Flight; f->seq=m.seq; bool used[D_MAXL+1]={}; if(m.n>D_MAXL)m.n=D_MAXL; now_n=m.n; memcpy(now_l,m.l,m.n*sizeof(DLayer));
   for(u32 i=0;i<m.n;i++){ DLayer&d=m.l[i]; u64 old=onsc[i];
     if(!layer(t,i,d,d.fence>=0&&d.fence<nf?&fds[d.fence]:nullptr))continue;
     f->l[f->n++]={sc[i],old}; used[i]=true; }
+  u32 bound=f->n;
+  if(bound<m.n)rejected=true;
   for(int i=0;i<D_MAXL;i++)if(!used[i]&&shown[i]){ ASurfaceTransaction_setVisibility(t,sc[i],0); ASurfaceTransaction_setBuffer(t,sc[i],nullptr,-1); f->l[f->n].s=sc[i]; f->l[f->n++].old=onsc[i]; onsc[i]=0; shown[i]=false; }
   for(int i=0;i<f->n;i++)ASurfaceControl_acquire(f->l[i].s); // a turn can replace the surface before complete()
-  if(u64 at=next_slot())ASurfaceTransaction_setDesiredPresentTime(t,(long)at); ASurfaceTransaction_setOnComplete(t,f,complete); ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t); sl.unlock(); for(int i=0;i<nf;i++)if(fds[i]>=0)close(fds[i]); }
+  if(u64 at=next_slot())ASurfaceTransaction_setDesiredPresentTime(t,(long)at); ASurfaceTransaction_setOnComplete(t,f,complete); ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t); if(bound)picture(bound); sl.unlock(); for(int i=0;i<nf;i++)if(fds[i]>=0)close(fds[i]); }
 // A new surface shows at once what the last one showed: HarmonyOS itself draws again only when something changes.
 static void again(){ Tx*t=ASurfaceTransaction_create(); ASurfaceTransaction_setCrop(t,root,viewport.place({0,0,W,H}));
-  for(u32 i=0;i<now_n;i++)layer(t,i,now_l[i],nullptr);
-  ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t); }
+  u32 bound=0;
+  for(u32 i=0;i<now_n;i++)if(layer(t,i,now_l[i],nullptr))bound++;
+  ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t);
+  if(bound&&!__atomic_load_n(&frames,__ATOMIC_RELAXED))picture(bound); }
 // Same surface, new size/rotation: move existing layers without re-binding buffers or leaking pins.
 static void refit(){ Tx*t=ASurfaceTransaction_create(); ASurfaceTransaction_setCrop(t,root,viewport.place({0,0,W,H}));
   for(u32 i=0;i<now_n;i++){
@@ -223,7 +242,7 @@ J int Java_moe_n4tsu_ash_Main_asleep(void*,void*){ return off; }
 // waits until it changes
 J int Java_moe_n4tsu_ash_Main_brightness(void*,void*){ u64 o; read(LF,&o,8); return __atomic_load_n(&lit_n,__ATOMIC_ACQUIRE); }
 // HarmonyOS has ended: nobody will ask for its buffers again
-J void Java_moe_n4tsu_ash_Main_forget(void*,void*){ VibMsg stop; memset(&stop,0,sizeof stop); stop.op=VIB_STOP; vib_push(stop); SenCmd rst={SEN_RESET,0,0,0}; sen_cmd_push(rst); wifi_reset(); let_go(__atomic_exchange_n(&slept,(Held*)nullptr,__ATOMIC_ACQ_REL)); sl.lock(); now_n=0; sl.unlock(); bl.lock(); int n=0; for(auto&h:bufs)for(Buf**p=&h;*p;){ Buf*b=*p; b->dead=true; if(b->pins>0){ p=&b->next; continue; } *p=b->next; nbuf--; n++; AHardwareBuffer_release(b->b); delete b; } bl.unlock(); off=0; lit(-1); frames=0; LOG("%d buffers of the last run let go, %u still shown",n,nbuf); }
+J void Java_moe_n4tsu_ash_Main_forget(void*,void*){ VibMsg stop; memset(&stop,0,sizeof stop); stop.op=VIB_STOP; vib_push(stop); SenCmd rst={SEN_RESET,0,0,0}; sen_cmd_push(rst); wifi_reset(); let_go(__atomic_exchange_n(&slept,(Held*)nullptr,__ATOMIC_ACQ_REL)); sl.lock(); now_n=0; received=dropped=rejected=false; __atomic_store_n(&frames,0,__ATOMIC_RELAXED); __atomic_store_n(&pulse,0,__ATOMIC_RELAXED); sl.unlock(); bl.lock(); int n=0; for(auto&h:bufs)for(Buf**p=&h;*p;){ Buf*b=*p; b->dead=true; if(b->pins>0){ p=&b->next; continue; } *p=b->next; nbuf--; n++; AHardwareBuffer_release(b->b); delete b; } bl.unlock(); off=0; lit(-1); LOG("%d buffers of the last run let go, %u still shown",n,nbuf); }
 J void Java_moe_n4tsu_ash_Main_senCatalog(void**env,void*,void*types,void*ranges,void*res,void*powers,void*minUs,void*maxUs,int count){
   if(count<0)count=0; if(count>SEN_MAX)count=SEN_MAX;
   int ty[SEN_MAX],mn[SEN_MAX],mx[SEN_MAX]; float rg[SEN_MAX],rs[SEN_MAX],pw[SEN_MAX];
@@ -253,7 +272,11 @@ J int Java_moe_n4tsu_ash_Main_vibNext(void**env,void*,void*out,int cap){ u32 cur
 J long Java_moe_n4tsu_ash_Main_hold(void*,void*,unsigned char asleep){ return (long)(asleep?__atomic_exchange_n(&slept,(Held*)nullptr,__ATOMIC_ACQ_REL):hold()); }
 J void Java_moe_n4tsu_ash_Main_shot(void**env,void*,long held,void*to,int w,int h){ Held*q=(Held*)held; size_t n=(size_t)w*(size_t)h*4; u32*o=(u32*)operator new(n); for(size_t i=0;i<n/4;i++)o[i]=0xff000000; paint(q,o,w,h); let_go(q); ((void(*)(void*,void*,int,int,const int*))((void**)*env)[211])(env,to,0,w*h,(const int*)o); operator delete(o); } // 211: SetIntArrayRegion
 J void Java_moe_n4tsu_ash_Main_unseen(void*,void*,bool on){ unseen=on; }
-J long Java_moe_n4tsu_ash_Main_frames(void*,void*){ return (long)frames; }
+J long Java_moe_n4tsu_ash_Main_frames(void*,void*){ return (long)__atomic_load_n(&frames,__ATOMIC_RELAXED); }
+J int Java_moe_n4tsu_ash_Main_displayFlags(void*,void*){
+  sl.lock(); int flags=(visible&&root?1:0)|(received?2:0)|(dropped?4:0)|(rejected?8:0); sl.unlock();
+  return flags;
+}
 J long Java_moe_n4tsu_ash_Main_pulse(void*,void*){ return (long)__atomic_load_n(&pulse,__ATOMIC_RELAXED); }
 J void Java_moe_n4tsu_ash_Main_surface(void*env,void*,void*surface,int w,int h,int hz,int dpi,int panelW,int panelH,int rotation){
   sl.lock();

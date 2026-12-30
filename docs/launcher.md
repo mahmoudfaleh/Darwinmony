@@ -159,3 +159,17 @@ Look for `DDGR timeline creation returned 0` and
 Stages 19, 20 and 21 indicate a missing feature or creation entry point,
 creation failure and a failed counter or synchronization check respectively.
 A successful probe alone does not establish a full firmware boot.
+
+### V19 boot progress and first frame
+
+The lock screen can become ready before the launcher. Keep reading boot
+events through the system completion message even after crash detection
+has stopped. If the guest has booted but no layer has been submitted to
+Android, show the first-frame wait and allow wake when the guest sleeps.
+
+The host waits up to 30 intervals of 10 ms for a surface on the first
+nonempty submission. Only a transaction with a bound layer counts as a
+frame. This does not guarantee physical presentation on the panel.
+In Save all logs, now/display.log records state changes. The surface flag
+describes the current attachment. Received, dropped (missing surface)
+and layerRejected record whether each event occurred during the run.

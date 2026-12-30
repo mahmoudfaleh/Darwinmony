@@ -92,6 +92,19 @@ class Tests {
     @Test fun startup() { val s = Startup(); assertNull(s.load); val log = waits("samgr.ready", "wms.ready", "launcher.ready", "bms.main.bundles.ready") + begins("samgr", "render_service", "foundation") + reaches("samgr.ready") + reaches("bootanimation.ready")
         for (c in log.chunked(37)) s.feed(c); s.feed(""); assertEquals(Load(s.load!!.part, "foundation", 3, 1, 4), s.load); assertTrue(s.load!!.part in .1f..0.3f); s.feed(ends("render_service", "signal : 11") + ends("foundation", "signal : 9") + ends("appspawn", "code : 0") + ends("rgm_engine", "code : 1").repeat(9)); assertNull(s.fault); s.feed(begins("render_service") + ends("render_service", "signal : 11")); s.feed("")
         val f = s.fault!!; assertEquals(Fault.Kind.CRASH, f.kind); assertEquals("render_service", f.program); assertEquals("signal 11", f.how) }
+    @Test fun lockscreenBeforeLauncher() {
+        val s = Startup()
+        val events = (1..17).map { "service$it.ready" }
+        val first = waits(*(events + listOf("lockscreen.ready","launcher.ready")).toTypedArray()) +
+            begins("render_service") + events.joinToString("") { reaches(it) } + reaches("lockscreen.ready")
+        s.feed(first); s.feed("")
+        assertTrue(s.up); assertFalse(s.completed); assertEquals(18, s.load!!.steps)
+        val last = reaches("launcher.ready") + "<6>[Init]All boot events are fired, boot complete now ...<6>"
+        last.chunked(13).forEach { if (!s.completed) s.feed(it) }
+        assertTrue(s.completed); assertEquals(19,s.load!!.steps)
+        assertEquals(Stage.DISPLAY,Stage.of(emptyList(),false,true))
+        assertEquals(Stage.READY,Stage.of(emptyList(),true,true))
+    }
     @Test fun startupUp() { val s = Startup(); s.feed(waits("launcher.ready") + begins("render_service") + reaches("launcher.ready") + ends("render_service", "signal : 6").repeat(5)); s.feed(""); assertTrue(s.up); s.driver("TU: error: x: device (chip_id = 1, gpu_id = 2) is unsupported"); s.over(1, false, listOf("x")); assertNull(s.fault); assertEquals(.99f, s.load!!.part) }
     @Test fun startupFaults() { fun of(x: Startup.() -> Unit) = Startup().also { it.x() }.fault
         assertEquals(Fault.Kind.KILLED, of { feed(ends("samgr", "signal : 9").repeat(3)); feed("") }!!.kind); assertNull(of { feed(ends("samgr", "signal : 9").repeat(2)); feed("") })

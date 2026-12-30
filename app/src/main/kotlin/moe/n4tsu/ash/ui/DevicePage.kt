@@ -57,7 +57,7 @@ import kotlinx.coroutines.*
     } }
 }
 /** The way to the first picture, step by step, with the time each was reached. */
-@Composable private fun Steps(g: Stage, s: State?) { val l = LocalLive.current; val x = listOf(Stage.PREPARE, Stage.INIT, Stage.SERVICES, Stage.GRAPHICS, Stage.PICTURE, Stage.READY); StepList(x.map { l.t(it.text) }, x.indexOf(g)) { i -> s?.took?.get(x[i])?.takeIf { x[i] <= g }?.let { "${it / 1000}.${it % 1000 / 100} s" } } }
+@Composable private fun Steps(g: Stage, s: State?) { val l = LocalLive.current; val x = listOf(Stage.PREPARE, Stage.INIT, Stage.SERVICES, if (g == Stage.DISPLAY) Stage.DISPLAY else Stage.GRAPHICS, Stage.PICTURE, Stage.READY); StepList(x.map { l.t(it.text) }, x.indexOf(g)) { i -> s?.took?.get(x[i])?.takeIf { x[i] <= g }?.let { "${it / 1000}.${it % 1000 / 100} s" } } }
 
 @Composable private fun Storage(d: Device) { val c = LocalContext.current; val l = LocalLive.current; var n by remember { mutableStateOf<Pair<Long, Long>?>(null) }; LaunchedEffect(d.id) { n = withContext(Dispatchers.IO) { val r = Store.folder(c, d.id); Installer.size(c, r) to Installer.size(c, java.io.File(r, "root/data")) } }
     Group(t(R.string.storage)) { info(R.drawable.ic_storage, t(R.string.in_all), n?.let { Meter.size(it.first) } ?: "…"); info(R.drawable.ic_apps, t(R.string.apps_and_data), n?.let { Meter.size(it.second) } ?: "…"); info(R.drawable.ic_save, t(R.string.free_in_android), Meter.size(l.free)) } }

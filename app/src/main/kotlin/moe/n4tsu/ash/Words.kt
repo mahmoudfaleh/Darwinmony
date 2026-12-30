@@ -19,6 +19,7 @@ class Say(private val c: Context) {
     Stage.INIT -> R.string.starting_init
     Stage.SERVICES -> R.string.starting_services
     Stage.GRAPHICS -> R.string.starting_graphics
+    Stage.DISPLAY -> R.string.waiting_first_frame
     Stage.PICTURE -> R.string.first_picture
     Stage.READY -> R.string.running
     Stage.STOPPING -> R.string.switching_off

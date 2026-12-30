@@ -3,7 +3,7 @@ package droidmony
 /** How far a start has come. The runtime's process writes it to run/state, the pages read it. */
 enum class Stage {
     OFF, PREPARE, INIT, SERVICES,
-    GRAPHICS, PICTURE, READY,
+    GRAPHICS, DISPLAY, PICTURE, READY,
     STOPPING, RECOVERY;
 
     val busy get() = this in PREPARE..PICTURE
@@ -14,6 +14,7 @@ enum class Stage {
         /** From the programs that run, whether something was drawn, and whether HarmonyOS says it is done. */
         fun of(programs: Collection<String>, drawn: Boolean, done: Boolean): Stage = when {
             done && drawn -> READY
+            done -> DISPLAY
             drawn -> PICTURE
             programs.any { it == "render_service" } -> GRAPHICS
             programs.any { it == "samgr" } -> SERVICES

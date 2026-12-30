@@ -11,7 +11,7 @@ import java.util.zip.*
  */
 object Journal {
     /** run/NAME: the kernel's log, init, the runtime, its helper, HarmonyOS (only while Settings.JOURNAL is on, and at an orderly end), Droidmony itself (kept when the start is over). */
-    val files = listOf("graphics.log", "kmsg", "init.log", "rt.log", "d.log", "hilog.log", "app.log")
+    val files = listOf("graphics.log", "display.log", "kmsg", "init.log", "rt.log", "d.log", "hilog.log", "app.log")
     const val KEEP = 8; private const val MOST = 16L shl 20; private const val REST = 2 shl 20 // a start that breaks down is tried again at once, three times
     fun folder(base: File, ago: Int) = if (ago == 0) File(base, "run") else File(base, "run/before.$ago")
     /** The earlier starts there are, by the time they ended; the latest first. */
@@ -33,9 +33,14 @@ object Journal {
     fun pack(c: Context, d: Device, up: Boolean, out: OutputStream) { val base = Store.folder(c, d.id); ZipOutputStream(out.buffered()).use { z ->
         fun put(n: String, from: () -> InputStream) { try { from().use { i -> z.putNextEntry(ZipEntry(n)); i.copyTo(z); z.closeEntry() } } catch (e: IOException) { android.util.Log.w("msh", "logs: $n", e) } }
         put("about.txt") { ("Malemony ${Installer.version(c)}, parts ${Installer.parts(c)}\nAndroid ${android.os.Build.VERSION.RELEASE} (${android.os.Build.VERSION.SDK_INT}), ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, ${android.os.Build.SOC_MODEL}, kernel ${android.system.Os.uname().release}\n\n" + Store.read(Record.file(base))).byteInputStream() }
-        val graphics = File(base, "root/dev/msh/malemony.log")
+        // Android can alias the app directory (/data/data vs /data/user/0).
+        // Resolve that trusted prefix before testing guest paths for redirects.
+        val graphics = File(base.canonicalFile, "root/dev/msh/malemony.log")
         if (graphics.isFile) put("malemony.log") {
-            if (graphics.canonicalFile != graphics.absoluteFile) throw IOException("Unexpected graphics log path")
+            val parent = graphics.parentFile!!.canonicalFile
+            if (!parent.toPath().startsWith(base.canonicalFile.toPath()) ||
+                graphics.canonicalFile != File(parent, graphics.name))
+                throw IOException("Unexpected graphics log path")
             DataInputStream(graphics.inputStream()).use { input ->
                 val bytes = ByteArray(minOf(graphics.length(), 262144L).toInt())
                 input.readFully(bytes)
