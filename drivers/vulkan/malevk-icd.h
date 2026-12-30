@@ -43,7 +43,7 @@ static void VKAPI_CALL properties(VkPhysicalDevice handle,VkPhysicalDeviceProper
     (void)handle;
     out->limits.maxImageDimension2D=16384;
     out->limits.maxFramebufferWidth=16384;out->limits.maxFramebufferHeight=16384;
-    out->limits.maxMemoryAllocationCount=16;
+    out->limits.maxMemoryAllocationCount=HeapSlots;
     out->limits.maxPushConstantsSize=sizeof(malevk::PushData);
     out->limits.maxPerStageDescriptorSamplers=2;
     out->limits.maxBoundDescriptorSets=4;
@@ -56,6 +56,10 @@ static void VKAPI_CALL properties(VkPhysicalDevice handle,VkPhysicalDeviceProper
     l.maxViewports=1;l.maxViewportDimensions[0]=l.maxViewportDimensions[1]=16384;
     l.viewportBoundsRange[1]=16384;l.lineWidthRange[0]=l.lineWidthRange[1]=1;
     l.minMemoryMapAlignment=alignof(max_align_t);l.nonCoherentAtomSize=1;
+    l.minUniformBufferOffsetAlignment=l.minStorageBufferOffsetAlignment=16;
+    l.minTexelBufferOffsetAlignment=16;
+    l.optimalBufferCopyOffsetAlignment=l.optimalBufferCopyRowPitchAlignment=4;
+    l.maxUniformBufferRange=65536;l.maxStorageBufferRange=BlockBytes;
     l.bufferImageGranularity=1;
 }
 static void VKAPI_CALL queues(VkPhysicalDevice,u32* n,VkQueueFamilyProperties* out){
@@ -65,8 +69,8 @@ static void VKAPI_CALL queues(VkPhysicalDevice,u32* n,VkQueueFamilyProperties* o
 }
 static void VKAPI_CALL memory(VkPhysicalDevice,VkPhysicalDeviceMemoryProperties* p){
     *p={};p->memoryTypeCount=p->memoryHeapCount=1;
-    p->memoryTypes[0]={VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,0};
-    p->memoryHeaps[0]={4*1024*1024,0};
+    p->memoryTypes[0]={VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT|VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,0};
+    p->memoryHeaps[0]={HeapBytes,VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
 }
 static void VKAPI_CALL features(VkPhysicalDevice,VkPhysicalDeviceFeatures* p){*p={};}
 static void VKAPI_CALL formats(VkPhysicalDevice,VkFormat format,VkFormatProperties* p){
@@ -120,7 +124,7 @@ static void properties2(VkPhysicalDevice d,VkPhysicalDeviceProperties2* p){
         if(q->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES){
             auto props=(VkPhysicalDeviceMaintenance3Properties*)q;
             props->maxPerSetDescriptors=2;
-            props->maxMemoryAllocationSize=4*1024*1024;
+            props->maxMemoryAllocationSize=BlockBytes;
         }
     }
 }

@@ -16,6 +16,7 @@ rt_entry:
   mrs x9,nzcv
   str x9,[sp,#160]
   mov x0,sp
+  mov x1,x29 // guest frame pointer for renderer abort diagnostics
   bl rt_sys
   ldr x9,[sp,#160]
   msr nzcv,x9

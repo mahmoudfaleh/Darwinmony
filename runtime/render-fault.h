@@ -104,3 +104,20 @@ void watch_renderer(){
     watching_renderer=!sc(N_sigaction,11,(u64)&action,0,8);
     say("render_service entered guest runtime\n");
 }
+
+// Frame records are pairs of previous FP and saved LR. Only report
+// executable names and offsets. Bound the walk and never dereference
+// untrusted frame addresses in the runtime.
+void renderer_abort(u64 frame){
+    static bool reported;
+    if(!watching_renderer||__atomic_exchange_n(&reported,true,__ATOMIC_RELAXED))return;
+    say("render_service SIGABRT requested\n");
+    for(int n=0;n<12&&frame>=4096&&!(frame&15);n++){
+        u64 pair[2];
+        if(!kread(frame,pair,sizeof pair))break;
+        u64 address=pair[1]&0x0000fffffffffffful;
+        if(address>=4096)render_location("abort frame",address);
+        if(pair[0]<=frame||pair[0]-frame>(1ul<<20))break;
+        frame=pair[0];
+    }
+}

@@ -9,6 +9,8 @@ namespace wsi { static void trace(const char*,const char*); }
 
 namespace {
 using namespace malevk;
+// Guest-local, CPU-coherent backing. Storage is allocated only on demand.
+constexpr u32 HeapBytes=256u<<20, BlockBytes=128u<<20, HeapSlots=256;
 struct Slot {
     u64 token=0;
     u32 size=0;
@@ -33,7 +35,7 @@ struct Guest {
         for(auto& i:images)if(h&&i.token==u64(h))return &i;
         return nullptr;
     }
-    Slot memory[16],modules[8];
+    Slot memory[HeapSlots],modules[8];
     u64 serial=0;
     u32 used=0;
     ~Guest(){
@@ -96,7 +98,8 @@ VkResult VKAPI_CALL allocate(VkDevice d,const VkMemoryAllocateInfo* info,const V
     if(dedicated&&(dedicated->sType!=VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO||dedicated->pNext))
         return importMemory(d,info,out);
     if(dedicated&&dedicated->image&&dedicated->buffer)return VK_ERROR_INITIALIZATION_FAILED;
-    if(info->allocationSize>4*1024*1024-g->used)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    if(info->allocationSize>BlockBytes||info->allocationSize>HeapBytes-g->used)
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     auto m=g->create(g->memory,u32(info->allocationSize));
     if(!m)return VK_ERROR_OUT_OF_HOST_MEMORY;
     if(dedicated){

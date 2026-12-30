@@ -51,7 +51,7 @@ int main(){
     VkPhysicalDeviceMaintenance3Properties limits{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES};
     VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,&limits};
     discovery::properties2(phys,&props2);
-    assert(limits.maxPerSetDescriptors==2&&limits.maxMemoryAllocationSize==4*1024*1024);
+    assert(limits.maxPerSetDescriptors==2&&limits.maxMemoryAllocationSize==BlockBytes);
     VkDescriptorSetLayoutSupport supportInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT};
     VkDescriptorSetLayoutBinding one{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT};
     VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,1,&one};
@@ -62,6 +62,30 @@ int main(){
     one.descriptorCount=3;
     supports(created,&layoutInfo,&supportInfo);
     assert(!supportInfo.supported);
+    {
+        VkPhysicalDeviceMemoryProperties mem{};
+        discovery::memory(phys,&mem);
+        assert(mem.memoryHeaps[0].flags&VK_MEMORY_HEAP_DEVICE_LOCAL_BIT);
+        assert(mem.memoryHeaps[0].size==HeapBytes);
+        VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,BlockBytes+1,0};
+        VkDeviceMemory blocks[HeapSlots]{};
+        assert(allocate(created,&alloc,nullptr,blocks)==VK_ERROR_OUT_OF_DEVICE_MEMORY);
+        alloc.allocationSize=256;
+        for(auto& block:blocks)assert(!allocate(created,&alloc,nullptr,&block));
+        VkBufferCreateInfo buf{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        buf.size=64;buf.usage=VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VkBuffer handle{};
+        assert(!createBuffer(created,&buf,nullptr,&handle));
+        VkMemoryRequirements req{};
+        bufferRequirements(created,handle,&req);
+        assert(req.alignment==16);
+        assert(bindMemory(created,handle,blocks[0],4)==VK_ERROR_INITIALIZATION_FAILED);
+        assert(!bindMemory(created,handle,blocks[0],16));
+        destroyBuffer(created,handle,nullptr);
+        for(auto block:blocks)drop(created,block,nullptr);
+        assert(!guest(created)->used);
+        puts("Guest heap allocation limits, alignment and reclamation passed");
+    }
     destroyDevice(created,nullptr);
     Renderer host;
     assert(!host.init(nullptr,256,128));

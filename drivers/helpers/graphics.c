@@ -4,6 +4,32 @@
 #include <dlfcn.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
+// Exercise a renderer-sized guest allocation, independent of presentation.
+static int check_heap(PFN_vkGetDeviceProcAddr proc,VkDevice d,const VkPhysicalDeviceMemoryProperties* mem){
+    PFN_vkAllocateMemory allocate=(PFN_vkAllocateMemory)proc(d,"vkAllocateMemory");
+    PFN_vkFreeMemory release=(PFN_vkFreeMemory)proc(d,"vkFreeMemory");
+    PFN_vkMapMemory map=(PFN_vkMapMemory)proc(d,"vkMapMemory");
+    PFN_vkUnmapMemory unmap=(PFN_vkUnmapMemory)proc(d,"vkUnmapMemory");
+    if(!allocate||!release||!map||!unmap)return 16;
+    unsigned flags=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT|VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for(unsigned i=0;i<mem->memoryTypeCount;i++){
+        if((mem->memoryTypes[i].propertyFlags&flags)!=flags)continue;
+        VkMemoryAllocateInfo info={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=8u<<20,.memoryTypeIndex=i};
+        VkDeviceMemory m;
+        if(allocate(d,&info,NULL,&m))return 17;
+        void* data=NULL;
+        int status=18;
+        if(!map(d,m,0,VK_WHOLE_SIZE,0,&data)){
+            volatile unsigned char* bytes=data;
+            bytes[0]=17;bytes[info.allocationSize-1]=71;
+            if(bytes[0]==17&&bytes[info.allocationSize-1]==71)status=0;
+            unmap(d,m);
+        }
+        release(d,m,NULL);
+        return status;
+    }
+    return 16;
+}
 // Pura 70 Pro+ 7.0.0.130 SP6, RsVulkanInterface base extension list.
 // The helper must exercise the renderer's request, including promotions.
 static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhysicalDevice gpu){
@@ -64,6 +90,13 @@ static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhys
         if(!native)stage=13;
         else if(found!=count)stage=14;
         else if(!queue2)stage=15;
+    }
+    if(!stage){
+        PFN_vkGetPhysicalDeviceMemoryProperties memory=(PFN_vkGetPhysicalDeviceMemoryProperties)get(instance,"vkGetPhysicalDeviceMemoryProperties");
+        VkPhysicalDeviceMemoryProperties props={0};
+        if(memory)memory(gpu,&props);
+        stage=check_heap(deviceProc,d,&props);
+        fprintf(stderr,"Device-local 8 MiB allocation and mapping: %s (%d)\n",stage?"failed":"passed",stage);
     }
     if(destroy)destroy(d,NULL);
     return stage;

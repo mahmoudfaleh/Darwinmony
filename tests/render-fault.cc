@@ -18,6 +18,12 @@ static i64 sc(int nr,u64 sig=0,u64 in=0,u64 out=0,u64 bytes=0){
     if(in)kernel=*(Ksa*)in;
     return 0;
 }
+static int visits;
+static bool kread(u64 addr,void* dst,u64 bytes){
+    assert(bytes==16&&addr==4096+16*(u64)visits);
+    u64 pair[]={visits?addr:addr+16,0};
+    memcpy(dst,pair,bytes);visits++;return true;
+}
 #include "../runtime/render-fault.h"
 static void a(int sig,Info* i,Uc* u){assert(sig==11&&i->code==1&&u->pc==4);first++;}
 static void b(int,Info*,Uc*){second++;}
@@ -25,7 +31,12 @@ int main(){
     Ksa old{},action{(void*)a,0x80000004,(void*)rt_sigreturn,7};
     assert(!renderer_action((u64)&action,0,8,2)&&kernel.h==(void*)a);
     kernel={};
+    renderer_abort(4096);
+    assert(!visits);
     watch_renderer();
+    renderer_abort(4096);
+    renderer_abort(4096);
+    assert(visits==2);
     assert(!renderer_action((u64)&action,(u64)&old,8,2)&&!old.h);
     assert(kernel.h!=action.h&&kernel.flags==action.flags&&kernel.mask==5&&kernel.rest==action.rest);
     auto pending=(RenderHandler)kernel.h;

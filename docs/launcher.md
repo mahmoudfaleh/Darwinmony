@@ -113,3 +113,25 @@ descriptor layout and allocation limits it implements. Unused command
 storage is released on free, so trimming retains allocated buffers.
 YCbCr conversion stays disabled and enabling it explicitly fails. Full
 Vulkan extension conformance and a successful tablet boot remain unverified.
+
+## V17 guest heap and abort diagnostics
+
+In the V16 tablet report the launcher probe passed and the latest boot
+recorded four render_service exits with signal 6. No SIGSEGV was recorded
+in that boot. The service still failed to reach launcher readiness. The
+cause of SIGABRT is unknown.
+
+The guest virtual device now has a unified coherent heap with a 256 MiB
+budget, allocated on demand. Single allocations are capped at 128 MiB and
+the device tracks up to 256 ordinary allocations. These limits describe
+guest memory, not dedicated physical video RAM. Uniform and storage buffers
+can be allocated and bound with 16-byte alignment. Descriptor and shader
+support remains limited. The GPU check verifies an 8 MiB device-local
+allocation with mapped writes. Stages 16 through 18 indicate a missing
+memory type or entry point, an allocation failure or a mapping failure.
+
+The runtime records up to 12 module offsets on the first observed guest
+abort request in each renderer process. It passes the signal through.
+Missing frame pointers or a signal sent by another process may prevent
+a trace. Check the latest run in Logs → Runtime for
+`render_service SIGABRT requested` and `render_service abort frame`.

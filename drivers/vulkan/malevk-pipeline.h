@@ -1,21 +1,25 @@
 // Included inside wsi after Command. Pipelines own copies of shader code.
 // Buffer bytes are read at submit time so mapped writes after recording work.
 static VkResult createBuffer(VkDevice,const VkBufferCreateInfo* ci,const VkAllocationCallbacks* cb,VkBuffer* out){
-    if(cb||ci->pNext||ci->flags||!ci->size||ci->size>4*1024*1024||
+    if(cb||ci->pNext||ci->flags||!ci->size||ci->size>BlockBytes||
        ci->sharingMode!=VK_SHARING_MODE_EXCLUSIVE||
-       ci->usage&~(VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT))
+       ci->usage&~(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|
+                   VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT))
         return VK_ERROR_FEATURE_NOT_PRESENT;
     *out=VkBuffer(new Buffer{u32(ci->size),ci->usage});
     return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
 }
 static void destroyBuffer(VkDevice,VkBuffer b,const VkAllocationCallbacks*){delete (Buffer*)b;}
+static u32 bufferAlignment(Buffer* b){
+    return b->usage&(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)?16:4;
+}
 static void bufferRequirements(VkDevice,VkBuffer b,VkMemoryRequirements* r){
-    *r={((Buffer*)b)->size,4,1};
+    *r={((Buffer*)b)->size,bufferAlignment((Buffer*)b),1};
 }
 static VkResult bindMemory(VkDevice d,VkBuffer handle,VkDeviceMemory mem,VkDeviceSize off){
     auto g=guest(d);auto b=(Buffer*)handle;
     auto m=g->find(g->memory,u64(mem));
-    if(!m||m->dedicatedImage||(m->dedicatedBuffer&&(m->dedicatedBuffer!=handle||off))||b->data||off%4||off>m->size||b->size>m->size-off)return VK_ERROR_INITIALIZATION_FAILED;
+    if(!m||m->dedicatedImage||(m->dedicatedBuffer&&(m->dedicatedBuffer!=handle||off))||b->data||off%bufferAlignment(b)||off>m->size||b->size>m->size-off)return VK_ERROR_INITIALIZATION_FAILED;
     b->data=(u8*)m->data+off;
     return VK_SUCCESS;
 }
