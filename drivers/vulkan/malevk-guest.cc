@@ -13,6 +13,8 @@ struct Slot {
     u32 size=0;
     void* data=nullptr;
     bool mapped=false;
+    VkImage dedicatedImage{};
+    VkBuffer dedicatedBuffer{};
     void reset(){free(data);*this={};}
 };
 #include "malevk-external.h"
@@ -89,10 +91,17 @@ VkResult VKAPI_CALL allocate(VkDevice d,const VkMemoryAllocateInfo* info,const V
     if(!d||!info||!out||cb||info->sType!=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO||
        info->memoryTypeIndex||!info->allocationSize)return VK_ERROR_FEATURE_NOT_PRESENT;
     auto g=guest(d);
-    if(info->pNext)return importMemory(d,info,out);
+    auto dedicated=(const VkMemoryDedicatedAllocateInfo*)info->pNext;
+    if(dedicated&&(dedicated->sType!=VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO||dedicated->pNext))
+        return importMemory(d,info,out);
+    if(dedicated&&dedicated->image&&dedicated->buffer)return VK_ERROR_INITIALIZATION_FAILED;
     if(info->allocationSize>4*1024*1024-g->used)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     auto m=g->create(g->memory,u32(info->allocationSize));
     if(!m)return VK_ERROR_OUT_OF_HOST_MEMORY;
+    if(dedicated){
+        m->dedicatedImage=dedicated->image;
+        m->dedicatedBuffer=dedicated->buffer;
+    }
     g->used+=m->size;
     *out=VkDeviceMemory(m->token);
     return VK_SUCCESS;
@@ -145,6 +154,7 @@ VkResult transmit(Guest* g,const Upload& packet){
 #include "malevk-commands.h"
 namespace {
 #include "malevk-images.h"
+#include "malevk-memory2.h"
 VkResult VKAPI_CALL upload(VkDevice d,VkShaderModule vs,VkShaderModule fs,VkDeviceMemory memory,u32 offset,u32 width,u32 height){
     auto g=guest(d);
     auto v=g->find(g->modules,u64(vs)),f=g->find(g->modules,u64(fs)),m=g->find(g->memory,u64(memory));
@@ -188,6 +198,16 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,c
     ENTRY(vkQueueWaitIdle,queueIdle)
     ENTRY(vkGetNativeBufferPropertiesOHOS,nativeProperties)
     ENTRY(vkGetMemoryNativeBufferOHOS,nativeExport)
+    ENTRY(vkGetImageMemoryRequirements2,imageRequirements2)
+    ENTRY(vkGetImageMemoryRequirements2KHR,imageRequirements2)
+    ENTRY(vkGetBufferMemoryRequirements2,bufferRequirements2)
+    ENTRY(vkGetBufferMemoryRequirements2KHR,bufferRequirements2)
+    ENTRY(vkGetImageSparseMemoryRequirements2,sparseRequirements2)
+    ENTRY(vkGetImageSparseMemoryRequirements2KHR,sparseRequirements2)
+    ENTRY(vkBindImageMemory2,bindImages2)
+    ENTRY(vkBindImageMemory2KHR,bindImages2)
+    ENTRY(vkBindBufferMemory2,bindBuffers2)
+    ENTRY(vkBindBufferMemory2KHR,bindBuffers2)
     ENTRY(vkCreateImage,createImage)
     ENTRY(vkDestroyImage,destroyImage)
     ENTRY(vkGetImageMemoryRequirements,requirements)

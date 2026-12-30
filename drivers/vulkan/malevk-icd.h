@@ -33,7 +33,7 @@ static VkResult VKAPI_CALL extensions(const char* layer,u32* n,VkExtensionProper
 }
 static VkResult VKAPI_CALL deviceExtensions(VkPhysicalDevice,const char* layer,u32* n,VkExtensionProperties* out){
     if(layer)return VK_ERROR_LAYER_NOT_PRESENT;
-    return wsi::list(n,out,wsi::deviceExt,3);
+    return wsi::list(n,out,wsi::deviceExt,sizeof(wsi::deviceExt)/sizeof(wsi::deviceExt[0]));
 }
 static void VKAPI_CALL properties(VkPhysicalDevice handle,VkPhysicalDeviceProperties* out){
     *out={};out->apiVersion=VK_API_VERSION_1_0;

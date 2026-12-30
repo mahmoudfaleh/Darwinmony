@@ -15,7 +15,7 @@ static void bufferRequirements(VkDevice,VkBuffer b,VkMemoryRequirements* r){
 static VkResult bindMemory(VkDevice d,VkBuffer handle,VkDeviceMemory mem,VkDeviceSize off){
     auto g=guest(d);auto b=(Buffer*)handle;
     auto m=g->find(g->memory,u64(mem));
-    if(!m||b->data||off%4||off>m->size||b->size>m->size-off)return VK_ERROR_INITIALIZATION_FAILED;
+    if(!m||m->dedicatedImage||(m->dedicatedBuffer&&(m->dedicatedBuffer!=handle||off))||b->data||off%4||off>m->size||b->size>m->size-off)return VK_ERROR_INITIALIZATION_FAILED;
     b->data=(u8*)m->data+off;
     return VK_SUCCESS;
 }

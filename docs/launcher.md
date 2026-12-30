@@ -38,3 +38,12 @@ its published SHA-256 digest
 `677ff3cda274d7450d34e5cb1d8da7ee2bf8045ed8021f699888548af74fbdb3`.
 
 See [V12 guest device startup](malevk-v12.md) for the device and queue check.
+
+V13 adds the KHR memory requirements, dedicated allocation and batch binding
+entry points for supported buffers and images. The first successful call to
+each batch binding function per guest process is recorded in `malemony.log`.
+Absence of a line can also mean the guest used the original Vulkan 1.0 calls.
+The device still reports Vulkan 1.0. Sparse resources, device groups and
+swapchain binding chains are unsupported. The existing V12 device check
+continues to request only the two OHOS extensions so its result remains
+comparable between builds.

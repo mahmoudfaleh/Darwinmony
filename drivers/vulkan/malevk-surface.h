@@ -33,7 +33,9 @@ static const VkExtensionProperties instanceExt[]={
     {"VK_KHR_surface",25},{"VK_OHOS_surface",1},{"VK_EXT_headless_surface",1},
     {"VK_KHR_get_physical_device_properties2",2}};
 static const VkExtensionProperties deviceExt[]={
-    {"VK_KHR_swapchain",70},{"VK_OHOS_native_buffer",11},{"VK_OHOS_external_memory",1}};
+    {"VK_KHR_swapchain",70},{"VK_OHOS_native_buffer",11},{"VK_OHOS_external_memory",1},
+    {"VK_KHR_get_memory_requirements2",1},{"VK_KHR_bind_memory2",1},
+    {"VK_KHR_dedicated_allocation",3}};
 template<unsigned N> bool supported(const VkExtensionProperties (&available)[N],u32 n,const char*const* names){
     for(u32 i=0;i<n;i++){
         bool found=false;

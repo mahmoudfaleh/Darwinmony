@@ -40,17 +40,66 @@ static void render_location(const char* label,u64 address){
     sc(N_close,fd);
     say("render_service %s unmapped\n",label);
 }
-static void render_fault(int sig,Info* info,Uc* u){
+static void report_render_fault(Info* info,Uc* u){
     say("render_service SIGSEGV code=%d null-page=%d\n",(u64)info->code,(u64)(info->addr<4096));
     render_location("pc",u->pc);
     render_location("caller",u->x[30]&0x0000fffffffffffful);
+}
+static void render_fault(int sig,Info* info,Uc* u){
+    report_render_fault(info,u);
     // SA_RESETHAND restored the default disposition on entry.
     sc(N_tgkill,(u64)sc(N_getpid),(u64)sc(N_gettid),(u64)sig);
+}
+// A firmware fault reporter can replace our early handler after exec.
+// Keep its action flags, signal mask, restorer and original ucontext. Give
+// each distinct callback a stable trampoline so a concurrent replacement
+// never redirects an already delivered signal to the wrong handler.
+static bool watching_renderer;
+using RenderHandler=void(*)(int,Info*,Uc*);
+static RenderHandler callbacks[8];
+template<int I> static void forward_render_fault(int sig,Info* info,Uc* u){
+    auto next=__atomic_load_n(&callbacks[I],__ATOMIC_ACQUIRE);
+    if(info->code>0)report_render_fault(info,u);
+    next(sig,info,u);
+}
+static const RenderHandler wrappers[]={
+    forward_render_fault<0>,forward_render_fault<1>,forward_render_fault<2>,forward_render_fault<3>,
+    forward_render_fault<4>,forward_render_fault<5>,forward_render_fault<6>,forward_render_fault<7>
+};
+i64 renderer_action(u64 input,u64 output,u64 bytes,u64 keep){
+    if(bytes!=8)return -22;
+    Ksa a{};
+    if(input){
+        memcpy(&a,(void*)input,sizeof a);
+        a.mask&=~keep;
+        if(watching_renderer&&(a.flags&4)&&(u64)a.h>1){
+            auto handler=(RenderHandler)a.h;
+            for(int i=0;i<8;i++){
+                RenderHandler empty=nullptr;
+                if(__atomic_compare_exchange_n(&callbacks[i],&empty,handler,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)
+                   ||empty==handler){
+                    a.h=(void*)wrappers[i];
+                    if(!empty)say("render_service tracking guest SIGSEGV handler\n");
+                    break;
+                }
+            }
+        }
+    }
+    i64 result=sc(N_sigaction,11,input?(u64)&a:0,output,bytes);
+    if(!result&&output&&watching_renderer){
+        auto old=(Ksa*)output;
+        if(old->h==(void*)render_fault)*old={};
+        else for(int i=0;i<8;i++)if(old->h==(void*)wrappers[i]){
+            old->h=(void*)__atomic_load_n(&callbacks[i],__ATOMIC_ACQUIRE);
+            break;
+        }
+    }
+    return result;
 }
 void watch_renderer(){
     Ksa old{};
     if(sc(N_sigaction,11,0,(u64)&old,8)||old.h)return;
     Ksa action={(void*)render_fault,0x4|0x80000000ul|0x04000000,(void*)rt_sigreturn,0};
-    sc(N_sigaction,11,(u64)&action,0,8);
+    watching_renderer=!sc(N_sigaction,11,(u64)&action,0,8);
     say("render_service entered guest runtime\n");
 }

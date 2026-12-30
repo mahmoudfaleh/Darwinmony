@@ -16,4 +16,5 @@ void say(const char*f,...);                       // %s %d %x (64 bit)
 extern char root[256]; extern int rootlen; extern int trace; extern const char*prog; extern bool pac_trap;
 extern "C" i64 rt_sys(u64*x);                     // x[0..18] of the caller; the answer goes to x0
 void watch_renderer();
+i64 renderer_action(u64,u64,u64,u64);
 int install_filter(); void install_sigsys(); void install_sigill(); void lone_page();

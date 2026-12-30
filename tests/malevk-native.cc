@@ -69,7 +69,13 @@ int main(){
     handle.stride=256*4;
     assert(!allocate(d,&externalAlloc,nullptr,&extMemory)&&nativeRefs==1);
     assert(bindImage(d,ext,extMemory,4)==VK_ERROR_INVALID_EXTERNAL_HANDLE);
-    assert(!bindImage(d,ext,extMemory,0));
+    VkMemoryDedicatedRequirements flags{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+    VkMemoryRequirements2 req2{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2,&flags};
+    VkImageMemoryRequirementsInfo2 input{VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2,nullptr,ext};
+    imageRequirements2(d,&input,&req2);
+    assert(flags.requiresDedicatedAllocation&&req2.memoryRequirements.size==props.allocationSize);
+    VkBindImageMemoryInfo imageBinding{VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO,nullptr,ext,extMemory,0};
+    assert(!bindImages2(d,1,&imageBinding));
     OH_NativeBuffer* exported=nullptr;
     VkMemoryGetNativeBufferInfoOHOS exportInfo{VK_STRUCTURE_TYPE_MEMORY_GET_NATIVE_BUFFER_INFO_OHOS,nullptr,extMemory};
     assert(!nativeExport(d,&exportInfo,&exported)&&exported==native&&nativeRefs==2);

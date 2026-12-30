@@ -53,7 +53,7 @@ VkResult VKAPI_CALL bindImage(VkDevice d,VkImage handle,VkDeviceMemory mem,VkDev
         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
     }
     auto m=g->find(g->memory,u64(mem));
-    if(!i||!m||i->memory||offset%64||offset>m->size||i->bytes()>m->size-offset)
+    if(!i||!m||m->dedicatedBuffer||(m->dedicatedImage&&(m->dedicatedImage!=handle||offset))||i->memory||offset%64||offset>m->size||i->bytes()>m->size-offset)
         return VK_ERROR_INITIALIZATION_FAILED;
     for(auto& other:g->images)
         if(other.memory==m->token&&offset<other.offset+other.bytes()&&other.offset<offset+i->bytes())
