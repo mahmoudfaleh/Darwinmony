@@ -18,7 +18,8 @@ EXPORT int OH_NativeWindow_NativeWindowHandleOpt(void*,int op,...){
     va_end(args);return 0;
 }
 EXPORT int OH_NativeWindow_NativeWindowRequestBuffer(void* window,void** out,int* fd){
-    assert(refs&&!pending&&buffer.format==12&&buffer.usage==0x308);
+    assert(refs&&!pending&&buffer.format==12&&(buffer.usage==0x308||buffer.usage==0x502));
+    buffer.stride=buffer.width*4+64;buffer.size=buffer.stride*buffer.height;
     buffer.fd=*(int*)window;pending=true;
     *out=&buffer;*fd=-1;return 0;
 }

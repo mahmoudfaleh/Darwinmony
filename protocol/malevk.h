@@ -6,6 +6,7 @@
 // No pointers, native handles or driver-specific structures cross the wire.
 namespace malevk {
 enum Opcode : u32 { Begin=1, Bind, Viewport, Scissor, Push, Draw, End, DrawArrays, DrawIndexed };
+constexpr u32 MaxPrograms=8;
 constexpr u32 Magic=0x314b564d, MaxOps=128;
 struct Op { u32 code; u32 data[16]; };
 struct Batch {
@@ -26,7 +27,7 @@ inline bool valid(const Batch& b,u32 bytes,u32 w,u32 h){
         auto d=op.data;
         switch(op.code){
         case Begin: if(i)return false; break;
-        case Bind: if(d[0]!=1)return false; state|=1; break;
+        case Bind: if(!d[0]||d[0]>MaxPrograms)return false; state|=1; break;
         case Viewport: case Scissor:
             if(!d[2] || !d[3] || d[0]>=w || d[1]>=h || d[2]>w-d[0] || d[3]>h-d[1])return false;
             state|=op.code==Viewport?2:4; break;

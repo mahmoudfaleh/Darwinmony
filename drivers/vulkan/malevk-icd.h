@@ -4,6 +4,7 @@ namespace discovery {
 struct Physical { VK_LOADER_DATA dispatch; };
 struct Instance { VK_LOADER_DATA dispatch; Physical target; };
 static VkResult VKAPI_CALL create(const VkInstanceCreateInfo* ci,const VkAllocationCallbacks* cb,VkInstance* out){
+    wsi::trace("creating instance");
     if(!ci||!out||cb||ci->sType!=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO)return VK_ERROR_INITIALIZATION_FAILED;
     if(!wsi::supported(wsi::instanceExt,ci->enabledExtensionCount,ci->ppEnabledExtensionNames))return VK_ERROR_EXTENSION_NOT_PRESENT;
     if(ci->enabledLayerCount)return VK_ERROR_LAYER_NOT_PRESENT;
@@ -72,7 +73,7 @@ static void VKAPI_CALL formats(VkPhysicalDevice,VkFormat format,VkFormatProperti
     if(format==VK_FORMAT_R32G32_SFLOAT||format==VK_FORMAT_R32G32B32_SFLOAT||
        format==VK_FORMAT_R32G32B32A32_SFLOAT)p->bufferFeatures=VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
     if(format==VK_FORMAT_R8G8B8A8_UNORM){
-        p->linearTilingFeatures=VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+        p->linearTilingFeatures=VK_FORMAT_FEATURE_TRANSFER_SRC_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
         p->optimalTilingFeatures=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
     }
 }
@@ -84,7 +85,7 @@ static VkResult VKAPI_CALL image(VkPhysicalDevice,VkFormat f,VkImageType t,VkIma
         return VK_SUCCESS;
     }
     if(f!=VK_FORMAT_R8G8B8A8_UNORM||t!=VK_IMAGE_TYPE_2D||tiling!=VK_IMAGE_TILING_LINEAR||
-       usage!=VK_IMAGE_USAGE_TRANSFER_SRC_BIT||flags)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+       !usage||(usage&~(VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_SAMPLED_BIT))||flags)return VK_ERROR_FORMAT_NOT_SUPPORTED;
     *p={{malevk::MaxEdge,malevk::MaxEdge,1},1,1,VK_SAMPLE_COUNT_1_BIT,malevk::MaxPixels*4};
     return VK_SUCCESS;
 }
@@ -103,6 +104,7 @@ static VkResult image2(VkPhysicalDevice d,const VkPhysicalDeviceImageFormatInfo2
 static void sparse2(VkPhysicalDevice,const VkPhysicalDeviceSparseImageFormatInfo2*,u32* n,VkSparseImageFormatProperties2*){*n=0;}
 static VkResult VKAPI_CALL createDevice(VkPhysicalDevice handle,const VkDeviceCreateInfo* ci,
         const VkAllocationCallbacks* cb,VkDevice* out){
+    wsi::trace("creating device");
     auto target=(Physical*)handle;
     if(!target||!out||!ci||ci->sType!=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO||
        cb||ci->flags||ci->queueCreateInfoCount!=1||!ci->pQueueCreateInfos||
@@ -110,7 +112,7 @@ static VkResult VKAPI_CALL createDevice(VkPhysicalDevice handle,const VkDeviceCr
         return VK_ERROR_INITIALIZATION_FAILED;
     if(!wsi::supported(wsi::deviceExt,ci->enabledExtensionCount,ci->ppEnabledExtensionNames))return VK_ERROR_EXTENSION_NOT_PRESENT;
     VkPhysicalDeviceFeatures none{};
-    if(ci->pEnabledFeatures&&memcmp(ci->pEnabledFeatures,&none,sizeof none))return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(ci->pEnabledFeatures&&memcmp(ci->pEnabledFeatures,&none,sizeof none)){wsi::trace("error: unsupported core features");return VK_ERROR_FEATURE_NOT_PRESENT;}
     for(auto p=(const VkBaseInStructure*)ci->pNext;p;p=p->pNext){
         if(p->sType==VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO)continue;
         if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2&&

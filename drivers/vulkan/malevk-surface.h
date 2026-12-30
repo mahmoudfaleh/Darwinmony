@@ -1,3 +1,4 @@
+#include "malemony-window.h"
 // OHOS native_window ABI (interface_sdk_c/graphic/graphic_2d/native_window/external_window.h).
 // Resolve it only when creating a real surface. Discovery also works in early boot.
 namespace wsi {
@@ -6,8 +7,8 @@ namespace wsi {
 static void trace(const char* event,const char* detail=""){
 #ifdef MALEVK_GUEST_LOG
     static u32 lines;
-    if(__atomic_fetch_add(&lines,1,__ATOMIC_RELAXED)>=32)return;
-    int fd=open("/data/log/mesa.log",O_WRONLY|O_APPEND|O_CREAT|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0600);
+    if(__atomic_fetch_add(&lines,1,__ATOMIC_RELAXED)>=96)return;
+    int fd=open("/log/malemony.log",O_WRONLY|O_APPEND|O_CREAT|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0600);
     if(fd<0)return;
     struct stat st;
     if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size<262144){
@@ -41,35 +42,6 @@ template<unsigned N> bool supported(const VkExtensionProperties (&available)[N],
     }
     return true;
 }
-struct Region { void* rects; int count; };
-struct Surface {
-    void* window{};
-    void* library{};
-    int (*ref)(void*),(*unref)(void*);
-    int (*option)(void*,int,...);
-    int (*request)(void*,void**,int*);
-    int (*flush)(void*,void*,int,Region);
-    int (*abortBuffer)(void*,void*);
-    BufferHandle* (*handle)(void*);
-    bool open(void* w){
-        library=dlopen("libnative_window.so",RTLD_NOW|RTLD_LOCAL);
-        if(!library)library=dlopen("libsurface.z.so",RTLD_NOW|RTLD_LOCAL);
-        if(!library)return false;
-#define LOAD(f,s) if(!(f=(decltype(f))dlsym(library,"OH_NativeWindow_" #s)))return false
-        LOAD(ref,NativeObjectReference);
-        LOAD(unref,NativeObjectUnreference);
-        LOAD(option,NativeWindowHandleOpt);
-        LOAD(request,NativeWindowRequestBuffer);
-        LOAD(flush,NativeWindowFlushBuffer);
-        LOAD(abortBuffer,NativeWindowAbortBuffer);
-        LOAD(handle,GetBufferHandleFromNative);
-#undef LOAD
-        if(ref(w))return false;
-        window=w;
-        return true;
-    }
-    ~Surface(){if(window)unref(window);if(library)dlclose(library);}
-};
 static VkResult headless(VkInstance,const VkHeadlessSurfaceCreateInfoEXT* ci,const VkAllocationCallbacks* cb,VkSurfaceKHR* out){
     if(cb||ci->flags||ci->pNext)return VK_ERROR_FEATURE_NOT_PRESENT;
     *out=VkSurfaceKHR(new Surface{});
@@ -141,16 +113,11 @@ static void signal(VkSemaphore sem,VkFence f){
     if(sem)((Sync*)sem)->set(true);
     if(f)((Sync*)f)->set(true);
 }
-static VkResult waitFd(int fd){
-    if(fd<0)return VK_SUCCESS;
-    pollfd p{fd,POLLIN,0};
-    int r;
-    do r=poll(&p,1,10000);while(r<0&&errno==EINTR);
-    close(fd);
-    return r>0&&(p.revents&POLLIN)?VK_SUCCESS:VK_ERROR_DEVICE_LOST;
-}
+static VkResult waitFd(int fd){return ready(fd)?VK_SUCCESS:VK_ERROR_DEVICE_LOST;}
 using namespace malevk;
 struct Program {
+    VkDevice device;
+    Layout layout;
     Geometry geo;
     u32 vs,fs;
     u8 code[8*MaxShaderWords];
@@ -161,20 +128,36 @@ struct Program {
 struct Buffer {u32 size,usage;u8* data;};
 struct DrawState {
     Program* program;
-    bool used,indexed,hasView,hasClip;
+    Set* sets[4];
+    bool indexed,hasView,hasClip;
     VkViewport view;
     VkRect2D clip;
     u8 *vertex,*indices;
     u32 vertexBytes,indexSize,count;
-    VkResult sendProgram(int socket)const{
+    VkResult sendProgram(int socket,u32 slot)const{
         auto p=program;
         auto geo=p->geo;
         if(geo.components)geo.vertices=vertexBytes;
         if(indexed)geo.indices=count*4;
-        if(!geo.valid()||sizeof(geo)+geo.vertices+geo.indices>2*MaxPixels*4)return VK_ERROR_FEATURE_NOT_PRESENT;
+        const void* sources[2]{};
+        for(u32 i=0;i<p->layout.count;i++){
+            auto& layout=p->layout.sets[i];
+            if(!layout.count)continue;
+            auto set=sets[i];
+            if(!set||!set->allocated||memcmp(&set->layout,&layout,sizeof layout))return VK_ERROR_FEATURE_NOT_PRESENT;
+            for(u32 j=0;j<layout.count;j++){
+                auto image=guest(p->device)->image(set->images[j]);
+                if(!image||geo.samples>=2)return VK_ERROR_FEATURE_NOT_PRESENT;
+                auto m=guest(p->device)->find(guest(p->device)->memory,image->memory);
+                if(!m)return VK_ERROR_FEATURE_NOT_PRESENT;
+                sources[geo.samples]=(u8*)m->data+image->offset;
+                geo.images[geo.samples++]={i,layout.bindings[j],image->w,image->h};
+            }
+        }
+        if(!geo.valid()||sizeof(geo)+geo.vertices+geo.indices+geo.imageBytes()>2*MaxPixels*4)return VK_ERROR_FEATURE_NOT_PRESENT;
         auto packet=(Upload*)malloc(sizeof(Upload));
         if(!packet)return VK_ERROR_OUT_OF_HOST_MEMORY;
-        packet->magic=ProgramMagic;packet->width=sizeof(geo)+geo.vertices+geo.indices;packet->height=0;
+        packet->magic=ProgramMagic;packet->width=sizeof(geo)+geo.vertices+geo.indices+geo.imageBytes();packet->height=slot;
         packet->vsBytes=p->vs;packet->fsBytes=p->fs;
         memcpy(packet->data,p->code,p->vs+p->fs);
         auto ptr=(u8*)packet->data+p->vs+p->fs;
@@ -184,6 +167,11 @@ struct DrawState {
             u32 value=0;
             memcpy(&value,indices+i*indexSize,indexSize);
             memcpy(ptr+geo.vertices+i*4,&value,4);
+        }
+        ptr+=geo.vertices+geo.indices;
+        for(u32 i=0;i<geo.samples;i++){
+            auto n=geo.images[i].w*geo.images[i].h*4;
+            memcpy(ptr,sources[i],n);ptr+=n;
         }
         auto bytes=packet->bytes();
         ssize_t n;
@@ -200,14 +188,14 @@ struct Target {
     int fd=-1;
     void* buffer{};
     bool acquired=false;
-    VkResult render(malevk::Recorder& rec,const DrawState& draws){
+    VkResult render(malevk::Recorder& rec,const DrawState* draws,u32 count){
         if(!acquired)return VK_ERROR_OUT_OF_DATE_KHR;
         if(fd<0)return VK_SUCCESS; // Headless presentation discards pixels.
         malevk::Session session;
         auto r=session.open(fd);
         if(r){trace("error: renderer connection or buffer import");return r;}
-        if(draws.used){
-            r=draws.sendProgram(session.s);
+        for(u32 i=0;i<count;i++){
+            r=draws[i].sendProgram(session.s,i);
             if(r){trace("error: shader or geometry upload");return r;}
         }
         r=rec.submit(session.s);

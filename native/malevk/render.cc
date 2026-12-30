@@ -17,12 +17,44 @@ static const u32 vs[]={
 static const u32 fs[]={
 #include "flat.frag.inc"
 };
-struct Renderer {
+struct PipelineState {
     Texture textures[2]{};
     Geometry geometry{};
     VkBuffer mesh{};
     VkDeviceMemory meshMemory{};
     void* mapped=nullptr;
+    VkShaderModule shaders[2]{};
+    VkPipelineLayout layout{};
+    VkPipeline pipeline{};
+    bool inBounds(const Op& op)const{
+        auto d=op.data;
+        if(op.code==Draw)return !geometry.topology;
+        if(op.code!=DrawArrays&&op.code!=DrawIndexed)return true;
+        if(!geometry.topology)return false;
+        u32 limit=geometry.components?geometry.vertices/geometry.stride:0x7fffffffu;
+        if(op.code==DrawArrays)return d[2]+d[0]<=limit;
+        if(d[2]+d[0]>geometry.indices/4)return false;
+        auto indices=(const u32*)mapped+geometry.vertices/4+d[2];
+        for(u32 j=0;j<d[0];j++){
+            i64_ index=i64_(indices[j])+int32_t(d[4]);
+            if(index<0||index>=limit)return false;
+        }
+        return true;
+    }
+    void releasePipeline(VkDevice dev){
+        if(mapped)vkUnmapMemory(dev,meshMemory);
+        vkDestroyBuffer(dev,mesh,nullptr);
+        vkFreeMemory(dev,meshMemory,nullptr);
+        geometry={};mesh={};meshMemory={};mapped=nullptr;
+        vkDestroyPipeline(dev,pipeline,nullptr); pipeline={};
+        vkDestroyPipelineLayout(dev,layout,nullptr); layout={};
+        for(auto& shader:shaders){vkDestroyShaderModule(dev,shader,nullptr);shader={};}
+        for(auto& t:textures)t.release();
+    }
+};
+struct Renderer : PipelineState {
+    PipelineState extra[MaxPrograms-1]{};
+    PipelineState& slot(u32 id){return id?extra[id-1]:static_cast<PipelineState&>(*this);}
     VkResult loadGeometry(const Upload& u){
         auto data=u.data+(u.vsBytes+u.fsBytes)/4;
         memcpy(&geometry,data,sizeof geometry);
@@ -40,21 +72,6 @@ struct Renderer {
         memcpy(mapped,data+sizeof geometry/4,bytes);
         return VK_SUCCESS;
     }
-    bool inBounds(const Op& op)const{
-        auto d=op.data;
-        if(op.code==Draw)return !geometry.topology;
-        if(op.code!=DrawArrays&&op.code!=DrawIndexed)return true;
-        if(!geometry.topology)return false;
-        u32 limit=geometry.components?geometry.vertices/geometry.stride:0x7fffffffu;
-        if(op.code==DrawArrays)return d[2]+d[0]<=limit;
-        if(d[2]+d[0]>geometry.indices/4)return false;
-        auto indices=(const u32*)mapped+geometry.vertices/4+d[2];
-        for(u32 j=0;j<d[0];j++){
-            i64_ index=i64_(indices[j])+int32_t(d[4]);
-            if(index<0||index>=limit)return false;
-        }
-        return true;
-    }
     VkPhysicalDeviceMemoryProperties memoryTypes{};
     VkInstance instance{};
     VkDevice dev{};
@@ -65,9 +82,6 @@ struct Renderer {
     VkImageView view{};
     VkRenderPass pass{};
     VkFramebuffer fb{};
-    VkShaderModule shaders[2]{};
-    VkPipelineLayout layout{};
-    VkPipeline pipeline{};
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
     VkFence fence{};
@@ -76,7 +90,7 @@ struct Renderer {
             vkDeviceWaitIdle(dev);
             vkDestroyFence(dev,fence,nullptr);
             vkDestroyCommandPool(dev,pool,nullptr);
-            releasePipeline();
+            for(u32 i=0;i<MaxPrograms;i++)slot(i).releasePipeline(dev);
 
             vkDestroyFramebuffer(dev,fb,nullptr);
             vkDestroyRenderPass(dev,pass,nullptr);
@@ -187,25 +201,26 @@ struct Renderer {
         VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         return vkCreateFence(dev,&fc,nullptr,&fence);
     }
-    void releasePipeline(){
-        if(mapped)vkUnmapMemory(dev,meshMemory);
-        vkDestroyBuffer(dev,mesh,nullptr);
-        vkFreeMemory(dev,meshMemory,nullptr);
-        geometry={};mesh={};meshMemory={};mapped=nullptr;
-        vkDestroyPipeline(dev,pipeline,nullptr); pipeline={};
-        vkDestroyPipelineLayout(dev,layout,nullptr); layout={};
-        for(auto& shader:shaders){vkDestroyShaderModule(dev,shader,nullptr);shader={};}
-        for(auto& t:textures)t.release();
-    }
     VkResult upload(const Upload& u,u32 bytes){
         ShaderLayout spec;
         if(!spec.reflect(u,bytes))return VK_ERROR_FEATURE_NOT_PRESENT;
         // Submissions are synchronous. No outstanding command uses the old set.
         CHECK(vkResetCommandPool(dev,pool,0));
-        releasePipeline();
-        for(u32 i=0;i<u.count();i++)CHECK(textures[i].init(dev,memoryTypes,u,i));
-        if(u.count()){CHECK(textures[0].descriptors(textures,spec));}
-        else {CHECK(loadGeometry(u));}
+        u32 index=u.magic==ProgramMagic?u.height:0;
+        // Build using the renderer's working slot. Restore slot zero even
+        // when shader compilation or a memory allocation fails.
+        PipelineState saved{};
+        auto& current=slot(0);
+        if(index){saved=current;current=slot(index);}
+        current.releasePipeline(dev);
+        auto result=buildProgram(u,spec);
+        if(index){slot(index)=current;current=saved;}
+        return result;
+    }
+    VkResult buildProgram(const Upload& u,const ShaderLayout& spec){
+        if(u.magic==ProgramMagic){CHECK(loadGeometry(u));}
+        for(u32 i=0;i<spec.count;i++)CHECK(textures[i].init(dev,memoryTypes,u,i,geometry));
+        if(spec.count){CHECK(textures[0].descriptors(textures,spec));}
         return makePipeline(&u);
     }
     VkResult makePipeline(const Upload* u=nullptr){
@@ -263,11 +278,17 @@ struct Renderer {
     }
     VkResult replay(const Batch& b,u32 bytes){
         if(!valid(b,bytes,w,h))return VK_ERROR_FEATURE_NOT_PRESENT;
-        for(u32 i=0;i<b.count;i++)if(!inBounds(b.ops[i]))return VK_ERROR_FEATURE_NOT_PRESENT;
+        PipelineState* active=&slot(0);
+        for(u32 i=0;i<b.count;i++){
+            auto& op=b.ops[i];
+            if(op.code==Bind)active=&slot(op.data[0]-1);
+            if(!active->pipeline||!active->inBounds(op))return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+        active=&slot(0);
         CHECK(vkResetCommandPool(dev,pool,0));
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         CHECK(vkBeginCommandBuffer(cmd,&begin));
-        for(auto& t:textures)t.transfer(cmd);
+        for(u32 j=0;j<MaxPrograms;j++)for(auto& t:slot(j).textures)t.transfer(cmd);
         for(u32 i=0;i<b.count;i++){
             auto& op=b.ops[i]; auto d=op.data;
             switch(op.code){
@@ -280,10 +301,11 @@ struct Renderer {
                 vkCmdBeginRenderPass(cmd,&r,VK_SUBPASS_CONTENTS_INLINE); break;
             }
             case Bind:
-                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
-                if(geometry.components){VkDeviceSize offset=0;vkCmdBindVertexBuffers(cmd,0,1,&mesh,&offset);}
-                if(geometry.indices)vkCmdBindIndexBuffer(cmd,mesh,geometry.vertices,VK_INDEX_TYPE_UINT32);
-                if(textures[0].setCount)vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,textures[0].setCount,textures[0].sets,0,nullptr);
+                active=&slot(d[0]-1);
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,active->pipeline);
+                if(active->geometry.components){VkDeviceSize offset=0;vkCmdBindVertexBuffers(cmd,0,1,&active->mesh,&offset);}
+                if(active->geometry.indices)vkCmdBindIndexBuffer(cmd,active->mesh,active->geometry.vertices,VK_INDEX_TYPE_UINT32);
+                if(active->textures[0].setCount)vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,active->layout,0,active->textures[0].setCount,active->textures[0].sets,0,nullptr);
                 break;
             case Viewport:{
                 VkViewport vp{float(d[0]),float(d[1]),float(d[2]),float(d[3]),0,1};
@@ -293,7 +315,7 @@ struct Renderer {
                 VkRect2D r{{int(d[0]),int(d[1])},{d[2],d[3]}};
                 vkCmdSetScissor(cmd,0,1,&r);break;
             }
-            case Push:vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,64,d);break;
+            case Push:vkCmdPushConstants(cmd,active->layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,64,d);break;
             case DrawIndexed:vkCmdDrawIndexed(cmd,d[0],d[1],d[2],int32_t(d[4]),d[3]);break;
             case DrawArrays:case Draw:vkCmdDraw(cmd,d[0],d[1],d[2],d[3]);break;
             case End:vkCmdEndRenderPass(cmd);break;

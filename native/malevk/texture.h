@@ -36,8 +36,14 @@ struct Texture {
         }
         return VK_ERROR_FEATURE_NOT_PRESENT;
     }
-    VkResult init(VkDevice d,const VkPhysicalDeviceMemoryProperties& mp,const Upload& u,u32 index){
+    VkResult init(VkDevice d,const VkPhysicalDeviceMemoryProperties& mp,const Upload& u,u32 index,const Geometry& geo){
         dev=d; w=u.width; h=u.height;
+        auto src=u.data+(u.vsBytes+u.fsBytes)/4;
+        if(u.magic==ProgramMagic){
+            src+=(sizeof(geo)+geo.vertices+geo.indices)/4;
+            for(u32 i=0;i<index;i++)src+=geo.images[i].w*geo.images[i].h;
+            w=geo.images[index].w;h=geo.images[index].h;
+        }else src+=index*w*h;
         VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bc.size=w*h*4; bc.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         CHECK(vkCreateBuffer(dev,&bc,nullptr,&staging));
@@ -47,7 +53,7 @@ struct Texture {
         CHECK(vkBindBufferMemory(dev,staging,host,0));
         void* dst;
         CHECK(vkMapMemory(dev,host,0,VK_WHOLE_SIZE,0,&dst));
-        memcpy(dst,u.data+(u.vsBytes+u.fsBytes)/4+index*w*h,bc.size);
+        memcpy(dst,src,bc.size);
         VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,nullptr,host,0,VK_WHOLE_SIZE};
         VkResult flush=vkFlushMappedMemoryRanges(dev,1,&range);
         vkUnmapMemory(dev,host);

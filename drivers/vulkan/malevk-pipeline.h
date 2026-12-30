@@ -20,15 +20,24 @@ static VkResult bindMemory(VkDevice d,VkBuffer handle,VkDeviceMemory mem,VkDevic
     return VK_SUCCESS;
 }
 static VkResult layout(VkDevice,const VkPipelineLayoutCreateInfo* ci,const VkAllocationCallbacks* cb,VkPipelineLayout* out){
-    if(cb||ci->pNext||ci->flags||ci->setLayoutCount)return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(!ci||!out||cb||ci->pNext||ci->flags||ci->setLayoutCount>4)return VK_ERROR_FEATURE_NOT_PRESENT;
     for(u32 i=0;i<ci->pushConstantRangeCount;i++){
         auto r=ci->pPushConstantRanges[i];
         if(r.offset>=64||r.size>64-r.offset||r.stageFlags&~17u)return VK_ERROR_FEATURE_NOT_PRESENT;
     }
-    *out=VkPipelineLayout(new u32(1));
+    Layout l{};
+    l.count=ci->setLayoutCount;
+    u32 total=0;
+    for(u32 i=0;i<l.count;i++){
+        if(!ci->pSetLayouts[i])return VK_ERROR_FEATURE_NOT_PRESENT;
+        l.sets[i]=*(SetLayout*)ci->pSetLayouts[i];
+        total+=l.sets[i].count;
+    }
+    if(total>2)return VK_ERROR_FEATURE_NOT_PRESENT;
+    *out=VkPipelineLayout(new Layout(l));
     return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
 }
-static void destroyLayout(VkDevice,VkPipelineLayout l,const VkAllocationCallbacks*){delete (u32*)l;}
+static void destroyLayout(VkDevice,VkPipelineLayout l,const VkAllocationCallbacks*){delete (Layout*)l;}
 static VkResult build(Guest* g,const VkGraphicsPipelineCreateInfo& ci,Program& p){
     auto v=ci.pVertexInputState;auto a=ci.pInputAssemblyState;
     auto r=ci.pRasterizationState;auto m=ci.pMultisampleState;
@@ -41,6 +50,7 @@ static VkResult build(Guest* g,const VkGraphicsPipelineCreateInfo& ci,Program& p
        b->attachmentCount!=1||b->logicOpEnable||w->viewportCount!=1||w->scissorCount!=1||
        v->pNext||a->pNext||r->pNext||m->pNext||b->pNext||w->pNext)
         return VK_ERROR_FEATURE_NOT_PRESENT;
+    p.device=VkDevice(g);p.layout=*(Layout*)ci.layout;
     auto& geo=p.geo;
     auto blend=*b->pAttachments;
     geo.topology=a->topology;geo.cull=r->cullMode;geo.front=r->frontFace;geo.mask=blend.colorWriteMask;
@@ -86,7 +96,7 @@ static VkResult build(Guest* g,const VkGraphicsPipelineCreateInfo& ci,Program& p
 static VkResult pipelines(VkDevice d,VkPipelineCache cache,u32 n,const VkGraphicsPipelineCreateInfo* ci,
                           const VkAllocationCallbacks* cb,VkPipeline* out){
     memset(out,0,n*sizeof(*out));
-    if(cache||cb)return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(cb)return VK_ERROR_FEATURE_NOT_PRESENT;
     for(u32 i=0;i<n;i++){
         auto p=new Program{};
         if(!p)return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -98,14 +108,20 @@ static VkResult pipelines(VkDevice d,VkPipelineCache cache,u32 n,const VkGraphic
 }
 static void destroyPipeline(VkDevice,VkPipeline p,const VkAllocationCallbacks*){delete (Program*)p;}
 static VkResult begin(VkCommandBuffer cmd,const VkCommandBufferBeginInfo* ci){
-    if(Context::from(cmd).socket<0)((Command*)cmd)->state={};
+    if(Context::from(cmd).socket<0){auto c=(Command*)cmd;c->state={};c->count=0;}
     return Context::begin(cmd,ci);
+}
+static void bindSets(VkCommandBuffer cmd,VkPipelineBindPoint point,VkPipelineLayout layout,u32 first,
+                     u32 n,const VkDescriptorSet* sets,u32 dynamic,const u32*){
+    auto c=(Command*)cmd;
+    if(point||dynamic||!layout||first>=4||n>4-first){c->ctx.recorder.bad=true;return;}
+    for(u32 i=0;i<n;i++)c->state.sets[first+i]=(Set*)sets[i];
 }
 static void bindPipeline(VkCommandBuffer cmd,VkPipelineBindPoint point,VkPipeline pipeline){
     auto& ctx=Context::from(cmd);
     if(ctx.socket>=0)return Context::bind(cmd,point,pipeline);
     auto& s=((Command*)cmd)->state;
-    if(point!=VK_PIPELINE_BIND_POINT_GRAPHICS||!pipeline||(s.used&&s.program!=(Program*)pipeline))
+    if(point!=VK_PIPELINE_BIND_POINT_GRAPHICS||!pipeline)
         ctx.recorder.bad=true;
     else s.program=(Program*)pipeline;
 }
@@ -113,14 +129,14 @@ static void bindVertices(VkCommandBuffer cmd,u32 first,u32 n,const VkBuffer* buf
     auto c=(Command*)cmd;auto& s=c->state;
     auto b=(Buffer*)buffers[0];
     if(first||n!=1||!b||!(b->usage&VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)||!b->data||
-       *offsets>=b->size||*offsets%4||s.used){c->ctx.recorder.bad=true;return;}
+       *offsets>=b->size||*offsets%4){c->ctx.recorder.bad=true;return;}
     s.vertex=b->data+*offsets;s.vertexBytes=b->size-*offsets;
 }
 static void bindIndices(VkCommandBuffer cmd,VkBuffer buffer,VkDeviceSize off,VkIndexType type){
     auto c=(Command*)cmd;auto& s=c->state;auto b=(Buffer*)buffer;
     u32 size=type==VK_INDEX_TYPE_UINT16?2:type==VK_INDEX_TYPE_UINT32?4:0;
     if(!size||!b||!(b->usage&VK_BUFFER_USAGE_INDEX_BUFFER_BIT)||!b->data||
-       off>=b->size||off%size||s.indexed){c->ctx.recorder.bad=true;return;}
+       off>=b->size||off%size){c->ctx.recorder.bad=true;return;}
     s.indices=b->data+off;s.indexSize=size;s.count=(b->size-off)/size;
 }
 static void constants(VkCommandBuffer cmd,VkPipelineLayout layout,VkShaderStageFlags flags,u32 off,u32 bytes,const void* data){
@@ -149,9 +165,18 @@ static void record(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 bas
     auto p=s.program;
     if(x.state!=Context::Inside||!p||(p->geo.components&&!s.vertex)||
        (indexed&&(!s.indices||first>s.count||count>s.count-first))){x.recorder.bad=true;return;}
-    s.used=true;s.indexed|=indexed;
     auto& rec=x.recorder;
-    rec.bind(1);
+    u32 slot=0;
+    for(;slot<c->count;slot++){
+        auto& old=c->draws[slot];
+        if(old.program==p&&old.vertex==s.vertex&&old.vertexBytes==s.vertexBytes&&
+           old.indices==s.indices&&old.count==s.count&&old.indexSize==s.indexSize&&
+           !memcmp(old.sets,s.sets,sizeof s.sets))break;
+    }
+    if(slot==MaxPrograms){rec.bad=true;return;}
+    if(slot==c->count)c->draws[c->count++]=s;
+    c->draws[slot].indexed|=indexed;
+    rec.bind(slot+1);
     if((p->dynamicView&&!s.hasView)||(p->dynamicClip&&!s.hasClip)){rec.bad=true;return;}
     rec.viewport(p->dynamicView?s.view:p->view);
     rec.scissor(p->dynamicClip?s.clip:p->clip);

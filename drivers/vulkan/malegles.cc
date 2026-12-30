@@ -2,10 +2,13 @@
 // firmware needing extensions this small client does not implement.
 #include "link.h"
 #include "malegles.h"
+#include "malemony-window.h"
 namespace {
 using namespace malegles;
 struct Client {
     int fd;
+    u32 width,height;
+    wsi::Surface* surface;
     u32 error;
     const u8* array;
     u32 components,stride;
@@ -29,10 +32,10 @@ struct Client {
 thread_local Client* current;
 }
 EXPORT void maleglesClose(){
-    if(current){close(current->fd);free(current);current=nullptr;}
+    if(current){delete current->surface;close(current->fd);free(current);current=nullptr;}
 }
 EXPORT int maleglesOpen(u32 width,u32 height){
-    if(current||!width||!height||width>2048||height>2048)return 0;
+    if(current||!width||!height||width>4096||height>4096)return 0;
     int s=d_connect();
     if(s<0)return 0;
     timeval timeout={5,0};
@@ -43,7 +46,7 @@ EXPORT int maleglesOpen(u32 width,u32 height){
     if(!d_send(s,hello,D_HEAD,nullptr,0)||recv(s,&ok,4,MSG_TRUNC)!=4||ok!=1){close(s);return 0;}
     current=(Client*)calloc(1,sizeof(Client));
     if(!current){close(s);return 0;}
-    current->fd=s;return 1;
+    current->fd=s;current->width=width;current->height=height;return 1;
 }
 EXPORT u32 glGetError(){
     if(!current)return 0x0502;
@@ -107,8 +110,8 @@ EXPORT void glDrawArrays(u32 mode,int first,int count){
 }
 EXPORT void glReadPixels(int x,int y,int w,int h,u32 format,u32 type,void* out){
     if(!current||!w||!h)return;
-    if(format!=0x1908||type!=0x1401||x<0||y<0||w<0||h<0||w>2048||h>2048||
-       x>2048-w||y>2048-h){current->error=0x0501;return;}
+    if(format!=0x1908||type!=0x1401||x<0||y<0||w<0||h<0||w>4096||h>4096||
+       x>4096-w||y>4096-h){current->error=0x0501;return;}
     for(int row=0;row<h;){
         int lines=MaxPayload/(4*w);
         if(lines>h-row)lines=h-row;
@@ -121,3 +124,50 @@ EXPORT void glReadPixels(int x,int y,int w,int h,u32 format,u32 type,void* out){
 EXPORT void glFinish(){if(current)current->call(Finish);}
 EXPORT void glDeleteShader(u32 id){if(current)current->call(DeleteShader,id);}
 EXPORT void glDeleteProgram(u32 id){if(current)current->call(DeleteProgram,id);}
+
+// Same OHOS window lifetime and acquire-fence contract as Vulkan WSI.
+// Copy only the visible pixels. The padded rows and gralloc metadata are
+// owned by the compositor. GLES and native windows have opposite Y origins.
+EXPORT int maleglesOpenWindow(void* window,u32 w,u32 h){
+    if(!window||!maleglesOpen(w,h))return 0;
+    auto s=current->surface=new wsi::Surface{};
+    if(!s||!s->open(window)||s->option(window,0,int(w),int(h))||
+       s->option(window,3,12)||s->option(window,5,u64(0x502))){
+        maleglesClose();return 0;
+    }
+    return 1;
+}
+static bool copyFrame(Client& c,BufferHandle* h){
+    if(!h||h->fd<0||h->format!=12||h->width!=int(c.width)||h->height!=int(c.height)||
+       h->stride<int(4*c.width)||h->size<=0||u64(h->stride)*c.height>u64(h->size))return false;
+    auto bytes=size_t(h->stride)*c.height;
+    struct stat st;
+    if(fstat(h->fd,&st)||st.st_size<0||u64(st.st_size)<bytes)return false;
+    auto dst=(u8*)mmap(nullptr,bytes,PROT_WRITE,MAP_SHARED,h->fd,0);
+    if(dst==MAP_FAILED)return false;
+    cpu_sync(h->fd,false);
+    bool ok=true;
+    u32 row=4*c.width;
+    for(u32 y=0;y<c.height;){
+        u32 rows=MaxPayload/row;
+        if(rows>c.height-y)rows=c.height-y;
+        c.call(Read,0,y,c.width,rows);
+        if(c.r.error||c.r.length!=row*rows){ok=false;break;}
+        for(u32 i=0;i<rows;i++)
+            memcpy(dst+size_t(c.height-1-y-i)*h->stride,c.r.data+i*row,row);
+        y+=rows;
+    }
+    cpu_sync(h->fd,true);
+    munmap(dst,bytes);
+    return ok;
+}
+EXPORT int maleglesSwapBuffers(){
+    if(!current||!current->surface)return 0;
+    auto s=current->surface;
+    void* buffer=nullptr;int fence=-1;
+    if(s->request(s->window,&buffer,&fence))return 0;
+    if(wsi::ready(fence)&&copyFrame(*current,s->handle(buffer))&&
+       !s->flush(s->window,buffer,-1,{}))return 1;
+    s->abortBuffer(s->window,buffer);
+    return 0;
+}

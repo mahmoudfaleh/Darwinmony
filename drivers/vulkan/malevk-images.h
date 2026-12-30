@@ -4,7 +4,7 @@ VkResult VKAPI_CALL createImage(VkDevice d,const VkImageCreateInfo* ci,const VkA
     if(!ci||!out||cb||ci->pNext||ci->flags||ci->sType!=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO||
        ci->imageType!=VK_IMAGE_TYPE_2D||ci->format!=VK_FORMAT_R8G8B8A8_UNORM||
        ci->tiling!=VK_IMAGE_TILING_LINEAR||ci->samples!=VK_SAMPLE_COUNT_1_BIT||
-       ci->usage!=VK_IMAGE_USAGE_TRANSFER_SRC_BIT||ci->sharingMode!=VK_SHARING_MODE_EXCLUSIVE||
+       (!ci->usage||(ci->usage&~(VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_SAMPLED_BIT)))||ci->sharingMode!=VK_SHARING_MODE_EXCLUSIVE||
        ci->mipLevels!=1||ci->arrayLayers!=1||ci->extent.depth!=1||
        ci->initialLayout!=VK_IMAGE_LAYOUT_PREINITIALIZED||!ci->extent.width||!ci->extent.height||
        ci->extent.width>MaxEdge||ci->extent.height>MaxEdge)return VK_ERROR_FORMAT_NOT_SUPPORTED;

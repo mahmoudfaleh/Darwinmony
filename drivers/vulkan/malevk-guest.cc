@@ -4,7 +4,7 @@
 #include <vulkan/vk_icd.h>
 #include "malevk-dispatch.h"
 #include "malevk-texture.h"
-#include "malevk-surface.h"
+
 
 namespace {
 using namespace malevk;
@@ -103,6 +103,8 @@ VkResult transmit(Guest* g,const Upload& packet){
     return n==sizeof result?VkResult(result):VK_ERROR_DEVICE_LOST;
 }
 }
+#include "malevk-sets.h"
+#include "malevk-surface.h"
 #include "malevk-commands.h"
 namespace {
 #include "malevk-images.h"
@@ -158,6 +160,24 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,c
     ENTRY(vkUnmapMemory,unmap)
     ENTRY(vkCreateShaderModule,shader)
     ENTRY(vkDestroyShaderModule,destroyShader)
+    ENTRY(vkCreateDescriptorSetLayout,wsi::setLayout)
+    ENTRY(vkDestroyDescriptorSetLayout,wsi::dropSetLayout)
+    ENTRY(vkCreateDescriptorPool,wsi::descriptorPool)
+    ENTRY(vkDestroyDescriptorPool,wsi::dropDescriptorPool)
+    ENTRY(vkAllocateDescriptorSets,wsi::allocateSets)
+    ENTRY(vkFreeDescriptorSets,wsi::freeSets)
+    ENTRY(vkResetDescriptorPool,wsi::resetSets)
+    ENTRY(vkUpdateDescriptorSets,wsi::updateSets)
+    ENTRY(vkCmdBindDescriptorSets,wsi::bindSets)
+    ENTRY(vkCreateSampler,wsi::sampler)
+    ENTRY(vkDestroySampler,wsi::dropSampler)
+    ENTRY(vkCreatePipelineCache,wsi::cacheCreate)
+    ENTRY(vkDestroyPipelineCache,wsi::cacheDestroy)
+    ENTRY(vkGetPipelineCacheData,wsi::cacheData)
+    ENTRY(vkMergePipelineCaches,wsi::cacheMerge)
+    ENTRY(vkFlushMappedMemoryRanges,wsi::mappedRanges)
+    ENTRY(vkInvalidateMappedMemoryRanges,wsi::mappedRanges)
+    ENTRY(vkCmdPipelineBarrier,wsi::barrier)
     ENTRY(vkCreateBuffer,wsi::createBuffer)
     ENTRY(vkGetBufferMemoryRequirements,wsi::bufferRequirements)
     ENTRY(vkBindBufferMemory,wsi::bindMemory)
@@ -212,6 +232,12 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,c
     if(!strcmp(name,"malevkOutput"))return (PFN_vkVoidFunction)output;
     if(!strcmp(name,"malevkUploadImages"))return (PFN_vkVoidFunction)uploadImages;
     if(!strcmp(name,"malevkUploadTexture"))return (PFN_vkVoidFunction)upload;
+    // Querying an unsupported function can be a normal loader probe.
+    // Log only a few relevant names without treating them as failures.
+    if(!strncmp(name,"vkCreate",8)||!strncmp(name,"vkBind",6)||strstr(name,"OHOS")){
+        static u32 probes;
+        if(__atomic_fetch_add(&probes,1,__ATOMIC_RELAXED)<16)wsi::trace("unavailable lookup",name);
+    }
     return nullptr;
 }
 #include "malevk-icd.h"

@@ -13,8 +13,8 @@ diagnostic and keeps its own downloads, containers and settings.
    firmware separately. Start the container and keep the startup log if it
    stops or the screen stays blank. Remove personal information before sharing.
 
-See [build 10](malevk-v10.md) for the pipeline update, offscreen GLES and
-the new **Logs → GPU driver** startup check.
+See [build 11](malevk-v11.md) for multi-pipeline rendering, sampled descriptors,
+GLES window presentation and render_service crash diagnostics.
 
 ## What is tested
 

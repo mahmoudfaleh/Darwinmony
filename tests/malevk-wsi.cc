@@ -35,6 +35,19 @@ int main(){
     dc.enabledExtensionCount=1;dc.ppEnabledExtensionNames=&ext;
     VkDevice d;
     assert(!vkCreateDevice(gpu,&dc,nullptr,&d));
+    VkPipelineCacheCreateInfo cacheInfo{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    VkPipelineCache cache;
+    assert(!vkCreatePipelineCache(d,&cacheInfo,nullptr,&cache));
+    size_t bytes=0;
+    assert(!vkGetPipelineCacheData(d,cache,&bytes,nullptr));
+    VkPipelineCacheHeaderVersionOne header{};
+    assert(bytes==sizeof(header));
+    bytes--;
+    assert(vkGetPipelineCacheData(d,cache,&bytes,&header)==VK_INCOMPLETE&&bytes==0);
+    bytes=sizeof(header);
+    assert(!vkGetPipelineCacheData(d,cache,&bytes,&header));
+    assert(header.headerSize==bytes&&header.headerVersion==VK_PIPELINE_CACHE_HEADER_VERSION_ONE);
+    vkDestroyPipelineCache(d,cache,nullptr);
     VkQueue queue;
     vkGetDeviceQueue(d,0,0,&queue);
     VkSwapchainCreateInfoKHR sc{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
@@ -86,6 +99,8 @@ int main(){
         assert(!vkCreateFramebuffer(d,&fb,nullptr,&target));
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         assert(!vkBeginCommandBuffer(cmd,&begin));
+        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,0,
+                             0,nullptr,0,nullptr,0,nullptr);
         VkClearValue color{};color.color.float32[frame%3]=1;color.color.float32[3]=1;
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,nullptr,pass,target,{{0,0},sc.imageExtent},1,&color};
         vkCmdBeginRenderPass(cmd,&bi,VK_SUBPASS_CONTENTS_INLINE);

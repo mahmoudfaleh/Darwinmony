@@ -374,6 +374,19 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
       String status = probe.waitFor(6, java.util.concurrent.TimeUnit.SECONDS)
           ? "Graphics check exited with code " + probe.exitValue()
           : "Graphics check timed out";
+      if (probe.isAlive()) probe.destroyForcibly();
+      // HiLog is not running before init. Keep the results visible when
+      // the firmware prints thousands of identical connection failures.
+      if (log.isFile() && !probe.isAlive()) {
+        StringBuilder report = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new FileReader(log))) {
+          for (String line; (line = reader.readLine()) != null;) {
+            if (line.startsWith("HiLog") && line.contains("Can't connect to server")) continue;
+            if (report.length() < 65536) report.append(line).append('\n');
+          }
+        }
+        try (FileWriter writer = new FileWriter(log)) { writer.write(report.toString()); }
+      }
       try (FileWriter writer = new FileWriter(log, true)) { writer.write(status + "\n"); }
     } catch (IOException e) {
       android.util.Log.w("msh", "Guest graphics check unavailable", e);

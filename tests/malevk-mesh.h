@@ -5,6 +5,9 @@ static const uint32_t meshFragment[]={
 static const uint32_t meshVertex[]={
 #include "../native/malevk/mesh.vert.inc"
 };
+static const uint32_t sampledFragment[]={
+#include "../native/malevk/mesh.frag.inc"
+};
 struct MeshTest {
     PFN_vkDestroyPipeline callDestroyPipeline;
     PFN_vkDestroyPipelineLayout callDestroyPipelineLayout;
@@ -30,7 +33,7 @@ struct MeshTest {
     VkPipelineLayout layout;
     VkBuffer buffer;
     VkDeviceMemory memory;
-    explicit MeshTest(VkDevice device,VkRenderPass pass,PFN_vkGetDeviceProcAddr get):d(device){
+    explicit MeshTest(VkDevice device,VkRenderPass pass,PFN_vkGetDeviceProcAddr get,VkDescriptorSetLayout sample=nullptr):d(device){
 #define LOAD(n) call##n=(PFN_vk##n)get(d,"vk" #n);assert(call##n);
         LOAD(DestroyPipeline)
         LOAD(DestroyPipelineLayout)
@@ -56,13 +59,14 @@ struct MeshTest {
         VkShaderModule modules[2];
         sm.codeSize=sizeof(meshVertex);sm.pCode=meshVertex;
         assert(!callCreateShaderModule(d,&sm,nullptr,&modules[0]));
-        sm.codeSize=sizeof(meshFragment);sm.pCode=meshFragment;
+        sm.codeSize=sample?sizeof(sampledFragment):sizeof(meshFragment);sm.pCode=sample?sampledFragment:meshFragment;
         assert(!callCreateShaderModule(d,&sm,nullptr,&modules[1]));
         VkPipelineShaderStageCreateInfo stages[2]={
             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,modules[0],"main"},
             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,modules[1],"main"}};
         VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT,0,16};
         VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,nullptr,0,0,nullptr,1,&range};
+        if(sample){lc.setLayoutCount=1;lc.pSetLayouts=&sample;}
         assert(!callCreatePipelineLayout(d,&lc,nullptr,&layout));
         VkVertexInputBindingDescription binding{0,8,VK_VERTEX_INPUT_RATE_VERTEX};
         VkVertexInputAttributeDescription attr{0,0,VK_FORMAT_R32G32_SFLOAT,0};
@@ -71,6 +75,7 @@ struct MeshTest {
         ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
         VkViewport view{0,0,256,128,0,1};
         VkRect2D clip{{0,0},{256,128}};
+        if(sample)clip={{128,0},{128,128}};
         VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,nullptr,0,1,&view,1,&clip};
         VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
         rs.lineWidth=1;
@@ -99,7 +104,7 @@ struct MeshTest {
         memcpy((uint8_t*)bytes+16,vertices,sizeof vertices);
         callUnmapMemory(d,memory);
     }
-    void draw(VkCommandBuffer cmd){
+    void draw(VkCommandBuffer cmd,bool sampled=false){
         VkDeviceSize off=16;
         callCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
         callCmdBindVertexBuffers(cmd,0,1,&buffer,&off);
@@ -107,6 +112,7 @@ struct MeshTest {
         float red[]={1,0,0,1},green[]={0,1,0,1};
         callCmdPushConstants(cmd,layout,1,0,16,red);
         callCmdDraw(cmd,4,2,1,3);
+        if(sampled)green[0]=green[2]=1;
         callCmdPushConstants(cmd,layout,1,0,16,green);
         callCmdDrawIndexed(cmd,4,2,1,1,3);
     }

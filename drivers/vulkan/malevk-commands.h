@@ -25,25 +25,27 @@ static VkResult nativeImage(const VkImageCreateInfo* ci,VkImage* out){
     }
     return VK_ERROR_FORMAT_NOT_SUPPORTED;
 }
-static VkResult acquireNative(VkDevice,VkImage image,int fd,VkSemaphore sem,VkFence f){
+static VkResult acquireNative(VkDevice d,VkImage image,int fd,VkSemaphore sem,VkFence f){
     auto r=waitFd(fd);
     if(r)return r;
     auto t=(Target*)image;
-    if(t->acquired)return VK_ERROR_OUT_OF_DATE_KHR;
+    if(!t||guest(d)->image(image)||t->acquired)return VK_ERROR_OUT_OF_DATE_KHR;
     t->acquired=true;signal(sem,f);return VK_SUCCESS;
 }
-static VkResult releaseNative(VkQueue,u32 n,const VkSemaphore* sem,VkImage image,int* fd){
+static VkResult releaseNative(VkQueue q,u32 n,const VkSemaphore* sem,VkImage image,int* fd){
     auto t=(Target*)image;
-    if(!t->acquired||!consume(n,sem))return VK_ERROR_OUT_OF_DATE_KHR;
+    if(!t||((Guest*)((Context::Queue*)q)->owner)->image(image)||!t->acquired||!consume(n,sem))return VK_ERROR_OUT_OF_DATE_KHR;
     t->acquired=false;if(fd)*fd=-1;return VK_SUCCESS;
 }
 struct Command {
     Context ctx;
-    DrawState state{};
+    DrawState state{},draws[MaxPrograms]{};
+    u32 count=0;
     Target* target=nullptr;
     Command* next=nullptr;
 };
 #include "malevk-pipeline.h"
+#include "malevk-compat.h"
 struct Pool { Command* first=nullptr; };
 static VkResult pool(VkDevice,const VkCommandPoolCreateInfo* ci,const VkAllocationCallbacks* cb,VkCommandPool* out){
     if(cb||ci->pNext||ci->queueFamilyIndex||ci->flags&~3u)return VK_ERROR_FEATURE_NOT_PRESENT;
@@ -90,7 +92,7 @@ static VkResult resetPool(VkDevice,VkCommandPool handle,VkCommandPoolResetFlags)
 static VkResult view(VkDevice d,const VkImageViewCreateInfo* ci,const VkAllocationCallbacks* cb,VkImageView* out){
     auto r=ci->subresourceRange;
     if(cb||ci->flags||ci->pNext||ci->viewType!=VK_IMAGE_VIEW_TYPE_2D||
-       ci->format!=VK_FORMAT_R8G8B8A8_UNORM||guest(d)->image(ci->image)||
+       ci->format!=VK_FORMAT_R8G8B8A8_UNORM||!ci->image||
        r.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||r.baseMipLevel||r.baseArrayLayer||
        r.levelCount!=1||r.layerCount!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
     *out=VkImageView(ci->image);return VK_SUCCESS;
@@ -98,18 +100,20 @@ static VkResult view(VkDevice d,const VkImageViewCreateInfo* ci,const VkAllocati
 static void destroyView(VkDevice,VkImageView,const VkAllocationCallbacks*){}
 static VkResult pass(VkDevice,const VkRenderPassCreateInfo* ci,const VkAllocationCallbacks* cb,VkRenderPass* out){
     if(cb||ci->flags||ci->pNext||ci->attachmentCount!=1||ci->subpassCount!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(!ci->pAttachments||!ci->pSubpasses)return VK_ERROR_FEATURE_NOT_PRESENT;
     auto& a=*ci->pAttachments;auto& s=*ci->pSubpasses;
     if(a.format!=VK_FORMAT_R8G8B8A8_UNORM||a.samples!=VK_SAMPLE_COUNT_1_BIT||
        a.loadOp!=VK_ATTACHMENT_LOAD_OP_CLEAR||a.storeOp!=VK_ATTACHMENT_STORE_OP_STORE||
        s.pipelineBindPoint!=VK_PIPELINE_BIND_POINT_GRAPHICS||s.colorAttachmentCount!=1||
-       s.pColorAttachments->attachment||s.inputAttachmentCount||s.pDepthStencilAttachment||
+       !s.pColorAttachments||s.pColorAttachments->attachment||s.inputAttachmentCount||s.pDepthStencilAttachment||
        s.pResolveAttachments||s.preserveAttachmentCount)return VK_ERROR_FEATURE_NOT_PRESENT;
     *out=VkRenderPass(new u32(1));return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
 }
 static void destroyPass(VkDevice,VkRenderPass p,const VkAllocationCallbacks*){delete (u32*)p;}
 static void granularity(VkDevice,VkRenderPass,VkExtent2D* out){*out={1,1};}
-static VkResult framebuffer(VkDevice,const VkFramebufferCreateInfo* ci,const VkAllocationCallbacks* cb,VkFramebuffer* out){
+static VkResult framebuffer(VkDevice d,const VkFramebufferCreateInfo* ci,const VkAllocationCallbacks* cb,VkFramebuffer* out){
     if(cb||ci->pNext||ci->flags||ci->attachmentCount!=1||ci->layers!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(!ci->pAttachments||!ci->pAttachments[0]||guest(d)->image(VkImage(ci->pAttachments[0])))return VK_ERROR_FEATURE_NOT_PRESENT;
     auto t=(Target*)ci->pAttachments[0];
     if(t->w!=ci->width||t->h!=ci->height)return VK_ERROR_FEATURE_NOT_PRESENT;
     *out=VkFramebuffer(t);return VK_SUCCESS;
@@ -119,6 +123,7 @@ static void beginPass(VkCommandBuffer handle,const VkRenderPassBeginInfo* info,V
     if(Context::from(handle).socket>=0)return Context::beginPass(handle,info,mode);
     auto c=(Command*)handle;
     auto& x=c->ctx;
+    if(!info||!info->framebuffer||!info->renderPass){x.recorder.bad=true;trace("error: invalid render target");return;}
     c->target=(Target*)info->framebuffer;
     x.w=c->target->w;x.h=c->target->h;
     auto ci=*info;ci.framebuffer=VkFramebuffer(&x);ci.renderPass=VkRenderPass(&x);
@@ -132,7 +137,7 @@ static VkResult submit(VkQueue queue,u32 n,const VkSubmitInfo* batches,VkFence f
         for(u32 i=0;i<b.commandBufferCount;i++){
             auto c=(Command*)b.pCommandBuffers[i];
             if(c->ctx.state!=Context::Executable||!c->target)return VK_ERROR_FEATURE_NOT_PRESENT;
-            auto r=c->target->render(c->ctx.recorder,c->state);
+            auto r=c->target->render(c->ctx.recorder,c->draws,c->count);
             if(r)return r;
         }
         for(u32 i=0;i<b.signalSemaphoreCount;i++)signal(b.pSignalSemaphores[i],VK_NULL_HANDLE);

@@ -18,7 +18,7 @@ struct Offscreen {
         eglReleaseThread();
     }
     bool init(u32 w,u32 h){
-        if(!w||!h||w>2048||h>2048)return false;
+        if(!w||!h||w>4096||h>4096)return false;
         d=eglGetDisplay(EGL_DEFAULT_DISPLAY);
         if(!d||!eglInitialize(d,nullptr,nullptr))return false;
         EGLint config[]={EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES2_BIT,

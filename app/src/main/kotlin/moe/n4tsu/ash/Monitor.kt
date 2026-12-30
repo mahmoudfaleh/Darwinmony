@@ -40,7 +40,9 @@ class Monitor(private val c: Context, private val id: String, private val frames
     @Synchronized fun over(code: Int): Fault? { while (true) { val t = more(kmsg, read); if (t.isEmpty()) break; read += t.length; start.feed(t) }; start.driver(more(mesa, mesaFrom)); start.over(code, code == 42 || code == 43, listOf("init.log", "rt.log").flatMap { n -> Store.read(File(run, n)).lines().filter { it.isNotBlank() }.takeLast(4) }); return start.fault }
     @Synchronized private fun load() = start.load
     /** What was written about the end of this program since the start: the GPU driver's errors if it draws, the reason and the innermost calls. */
-    fun report(program: String): List<String> = (if (program in listOf("render_service", "composer_host", "allocator_host")) more(mesa, mesaFrom).lines().filter { "error:" in it }.distinct().takeLast(3) else emptyList()) + crash(program)
+    fun report(program: String): List<String> = (if (program == "render_service")
+        more(File(run, "rt.log"), 0).lineSequence().filter { it.startsWith("render_service ") && "entered" !in it }.toList().takeLast(3)
+        else emptyList()) + (if (program in listOf("render_service", "composer_host", "allocator_host")) more(mesa, mesaFrom).lines().filter { "error:" in it }.distinct().takeLast(3) else emptyList()) + crash(program)
     private fun crash(program: String): List<String> = Journal.crashes(File(run.parent!!)).firstOrNull { program in it.name && it.lastModified() >= began }?.let { f -> try { f.useLines { l -> l.take(200).filter { it.startsWith("Reason:") || Regex("#0[0-5] .*").matches(it) }.map { it.replace(Regex(" /\\S*/"), " ").replace(Regex("\\([0-9a-f]{32}\\)"), "").take(160) }.take(7).toList() } } catch (e: IOException) { null } } ?: emptyList()
 
     init { isDaemon = true; priority = MIN_PRIORITY }

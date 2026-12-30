@@ -132,13 +132,17 @@ struct ShaderLayout {
     bool reflect(const Upload& u,u32 bytes){
         *this={};
         if(!u.valid(bytes))return false;
+        Geometry g{};
         if(u.magic==ProgramMagic){
-            Geometry g;
             memcpy(&g,u.data+(u.vsBytes+u.fsBytes)/4,sizeof g);
             components=g.components;
         }
-        return stage(u.data,u.vsBytes/4,false) &&
-            stage(u.data+u.vsBytes/4,u.fsBytes/4,true) && count==u.count();
+        if(!stage(u.data,u.vsBytes/4,false)||!stage(u.data+u.vsBytes/4,u.fsBytes/4,true))return false;
+        if(u.magic!=ProgramMagic)return count==u.count();
+        if(count!=g.samples)return false;
+        for(u32 i=0;i<count;i++)
+            if(slots[i].set!=g.images[i].set||slots[i].binding!=g.images[i].binding)return false;
+        return true;
     }
 };
 }
