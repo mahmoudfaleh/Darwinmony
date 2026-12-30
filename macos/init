@@ -81,10 +81,11 @@ if [ -x /root/system/bin/init ]; then
     if [ "$profile" = phone ] && [ -f "$xml" ]; then
         busybox sed -i 's|<cutoutArea>[^<]*<|<cutoutArea>0 0 0 0<|;s|<defaultDisplayCutoutPath>[^<]*<|<defaultDisplayCutoutPath><|' "$xml"
     fi
-    # Both supported firmwares map high refresh to setting 2 and fixed 120 Hz
+    # Desktop maps high refresh to setting 2 and fixed 120 Hz
     # to strategy 12. Keep the original policy intact on disk and on fallback.
     policy=/root/sys_prod/etc/graphic/hgm_policy_config.xml
-    if [ -e /dev/vport0p1 ] && [ -f "$policy" ] &&
+    # Phone uses adaptive 60–120 Hz. Forcing 120 during setup stalled SceneBoard.
+    if [ "$profile" = desktop ] && [ -e /dev/vport0p1 ] && [ -f "$policy" ] &&
        busybox grep -q 'Setting name="120" id="2"' "$policy" &&
        busybox grep -q 'Strategy name="12" min="120" max="120"' "$policy"; then
         busybox sed -e 's/default_refreshrate_mode" value="-1"/default_refreshrate_mode" value="2"/' \
@@ -168,6 +169,21 @@ if [ -x /root/system/bin/init ]; then
             busybox rm -f "$setup"
             /msh /root /system/bin/param param set hiviewdfx.appfreeze.filter_bundle_name "" || echo 'Foundation filter will clear on reboot'
             echo 'Primary account creation completed'
+        ) &
+    elif [ "$profile" = phone ] && account_ready && [ -d /root/sys_prod/etc/param ]; then
+        # A cold disk can take longer than SceneBoard's startup watchdog.
+        # Only extend startup for this bundle and only until the launcher is up.
+        echo hiviewdfx.appfreeze.filter_bundle_name=com.ohos.sceneboard >"$setup"
+        (
+            remaining=48
+            while [ "$remaining" -gt 0 ]; do
+                busybox grep -q 'All boot events are fired' /run/kmsg && break
+                busybox sleep 5
+                remaining=$((remaining-1))
+            done
+            busybox rm -f "$setup"
+            /msh /root /system/bin/param param set hiviewdfx.appfreeze.filter_bundle_name "" &&
+                echo 'SceneBoard startup grace period ended'
         ) &
     fi
     echo 'Starting HarmonyOS init'
