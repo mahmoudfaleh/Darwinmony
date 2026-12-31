@@ -196,7 +196,7 @@ static VkResult pass(VkDevice,const VkRenderPassCreateInfo* ci,const VkAllocatio
     if(cb||ci->flags||ci->pNext||ci->attachmentCount!=1||ci->subpassCount!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
     if(!ci->pAttachments||!ci->pSubpasses)return VK_ERROR_FEATURE_NOT_PRESENT;
     auto& a=*ci->pAttachments;auto& s=*ci->pSubpasses;
-    if(a.format!=VK_FORMAT_R8G8B8A8_UNORM||a.samples!=VK_SAMPLE_COUNT_1_BIT||
+    if(!storageFormat(a.format)||a.samples!=VK_SAMPLE_COUNT_1_BIT||
        (a.loadOp!=VK_ATTACHMENT_LOAD_OP_CLEAR&&a.loadOp!=VK_ATTACHMENT_LOAD_OP_LOAD&&a.loadOp!=VK_ATTACHMENT_LOAD_OP_DONT_CARE)||
        (a.storeOp!=VK_ATTACHMENT_STORE_OP_STORE&&a.storeOp!=VK_ATTACHMENT_STORE_OP_DONT_CARE)||
        s.pipelineBindPoint!=VK_PIPELINE_BIND_POINT_GRAPHICS||s.colorAttachmentCount!=1||
@@ -213,12 +213,24 @@ static void destroyPass(VkDevice,VkRenderPass p,const VkAllocationCallbacks*){}
 static void granularity(VkDevice,VkRenderPass,VkExtent2D* out){*out={1,1};}
 static VkResult framebuffer(VkDevice d,const VkFramebufferCreateInfo* ci,const VkAllocationCallbacks* cb,VkFramebuffer* out){
     if(cb||ci->pNext||ci->flags||ci->attachmentCount!=1||ci->layers!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
-    if(!ci->pAttachments||!ci->pAttachments[0]||guest(d)->image(VkImage(ci->pAttachments[0])))return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(!ci->pAttachments||!ci->pAttachments[0])return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto handle=VkImage(ci->pAttachments[0]);
+    if(auto im=guest(d)->image(handle)){
+        if(im->imported||!colorUsage(im->usage)||im->w!=ci->width||im->h!=ci->height)
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        auto t=new Target{};
+        if(!t)return VK_ERROR_OUT_OF_HOST_MEMORY;
+        t->w=im->w;t->h=im->h;t->acquired=true;t->owner=d;t->local=handle;
+        *out=VkFramebuffer(t);return VK_SUCCESS;
+    }
     auto t=(Target*)ci->pAttachments[0];
     if(t->w!=ci->width||t->h!=ci->height)return VK_ERROR_FEATURE_NOT_PRESENT;
     *out=VkFramebuffer(t);return VK_SUCCESS;
 }
-static void destroyFramebuffer(VkDevice,VkFramebuffer,const VkAllocationCallbacks*){}
+static void destroyFramebuffer(VkDevice,VkFramebuffer fb,const VkAllocationCallbacks*){
+    auto t=(Target*)fb;
+    if(t&&t->local)delete t;
+}
 static void beginPass(VkCommandBuffer handle,const VkRenderPassBeginInfo* info,VkSubpassContents mode){
     if(Context::from(handle).socket>=0)return Context::beginPass(handle,info,mode);
     auto c=(Command*)handle;

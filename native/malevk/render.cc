@@ -1,6 +1,7 @@
 #include "malevk.h"
 #include <vulkan/vulkan.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <errno.h>
 #ifdef __ANDROID__
 #include <android/hardware_buffer.h>
@@ -10,6 +11,7 @@
 #define CHECK(call) do { VkResult result=(call); if(result!=VK_SUCCESS)return result; } while(0)
 #include "validate.h"
 #include "texture.h"
+#include "malevk-rows.h"
 #include <new>
 namespace malevk {
 static const u32 vs[]={
@@ -113,9 +115,65 @@ struct Renderer : PipelineState {
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
     VkFence fence{};
+    VkBuffer scratch{};
+    VkDeviceMemory scratchMemory{};
+    void* pixels=nullptr;
+    u32 localBytes=0;
+    bool preload=false;
+    VkResult localImage(VkImageCreateInfo& im,VkMemoryAllocateInfo& alloc){
+        im.usage|=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        CHECK(vkCreateImage(dev,&im,nullptr,&image));
+        VkMemoryRequirements req{};
+        vkGetImageMemoryRequirements(dev,image,&req);
+        u32 i=0;
+        for(;i<memoryTypes.memoryTypeCount;i++){
+            auto flags=memoryTypes.memoryTypes[i].propertyFlags;
+            if((req.memoryTypeBits&(1u<<i))&&!(flags&(VK_MEMORY_PROPERTY_PROTECTED_BIT|VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)))break;
+        }
+        if(i==memoryTypes.memoryTypeCount)return VK_ERROR_FEATURE_NOT_PRESENT;
+        alloc.allocationSize=req.size;alloc.memoryTypeIndex=i;
+        VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        info.size=localBytes;
+        info.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        CHECK(vkCreateBuffer(dev,&info,nullptr,&scratch));
+        vkGetBufferMemoryRequirements(dev,scratch,&req);
+        Texture allocator;allocator.dev=dev;
+        CHECK(allocator.allocate(memoryTypes,req,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,&scratchMemory));
+        CHECK(vkBindBufferMemory(dev,scratch,scratchMemory,0));
+        return vkMapMemory(dev,scratchMemory,0,VK_WHOLE_SIZE,0,&pixels);
+    }
+    void copyLocal(bool upload){
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+        b.image=image;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        b.oldLayout=upload?VK_IMAGE_LAYOUT_UNDEFINED:VK_IMAGE_LAYOUT_GENERAL;
+        b.newLayout=upload?VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        b.srcAccessMask=upload?0:VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        b.dstAccessMask=upload?VK_ACCESS_TRANSFER_WRITE_BIT:VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(cmd,upload?VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT:VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+        VkBufferImageCopy region{};
+        region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};region.imageExtent={w,h,1};
+        if(upload){
+            vkCmdCopyBufferToImage(cmd,scratch,image,b.newLayout,1,&region);
+            b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+            b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+            b.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
+        }else{
+            vkCmdCopyImageToBuffer(cmd,image,b.newLayout,scratch,1,&region);
+            VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            ready.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;ready.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&ready,0,nullptr,0,nullptr);
+        }
+    }
     ~Renderer(){
         if(dev){
             vkDeviceWaitIdle(dev);
+            if(pixels)vkUnmapMemory(dev,scratchMemory);
+            vkDestroyBuffer(dev,scratch,nullptr);
+            vkFreeMemory(dev,scratchMemory,nullptr);
             vkDestroyFence(dev,fence,nullptr);
             vkDestroyCommandPool(dev,pool,nullptr);
             for(u32 i=0;i<MaxPrograms;i++)slot(i).releasePipeline(dev);
@@ -131,9 +189,17 @@ struct Renderer : PipelineState {
         }
         if(instance)vkDestroyInstance(instance,nullptr);
     }
-    VkResult init(void* target,u32 width,u32 height,bool probe=false){
+    VkResult init(void* target,u32 width,u32 height,bool probe=false,const DMsg* local=nullptr){
         w=width; h=height;
         if(!w||!h||w>16384||h>16384)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        if(local){
+            if(w>4096||h>4096||local->n>1||
+               (local->fmt!=VK_FORMAT_R8_UNORM&&local->fmt!=VK_FORMAT_R8G8B8A8_UNORM&&local->fmt!=VK_FORMAT_B8G8R8A8_UNORM))
+                return VK_ERROR_FORMAT_NOT_SUPPORTED;
+            localBytes=w*h*(local->fmt==VK_FORMAT_R8_UNORM?1:4);
+            if(localBytes!=local->size)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+            preload=local->n;
+        }
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.apiVersion=VK_API_VERSION_1_1;
         VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -214,40 +280,45 @@ struct Renderer : PipelineState {
         im.extent={w,h,1}; im.arrayLayers=im.mipLevels=1;
         im.samples=VK_SAMPLE_COUNT_1_BIT; im.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
         VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        if(local){
+            im.format=VkFormat(local->fmt);
+            CHECK(localImage(im,alloc));
+        }else{
 #ifdef __ANDROID__
-        auto buffer=(AHardwareBuffer*)target;
-        AHardwareBuffer_Desc d{};
-        AHardwareBuffer_describe(buffer,&d);
-        if(d.format!=AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM || d.width<w || d.height<h ||
-           d.layers!=1 || !(d.usage&AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT))return VK_ERROR_FORMAT_NOT_SUPPORTED;
-        auto get=(PFN_vkGetAndroidHardwareBufferPropertiesANDROID)
-            vkGetDeviceProcAddr(dev,"vkGetAndroidHardwareBufferPropertiesANDROID");
-        if(!get)return VK_ERROR_EXTENSION_NOT_PRESENT;
-        VkAndroidHardwareBufferPropertiesANDROID props{VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
-        CHECK(get(dev,buffer,&props));
-        if(!props.memoryTypeBits)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
-        VkExternalMemoryImageCreateInfo ex{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
-        ex.handleTypes=VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
-        im.pNext=&ex; im.extent={d.width,d.height,1};
-        im.usage|=VK_IMAGE_USAGE_SAMPLED_BIT;
-        CHECK(vkCreateImage(dev,&im,nullptr,&image));
-        VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
-        dedicated.image=image;
-        VkImportAndroidHardwareBufferInfoANDROID importInfo{VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID,&dedicated,buffer};
-        alloc.pNext=&importInfo; alloc.allocationSize=props.allocationSize; alloc.memoryTypeIndex=__builtin_ctz(props.memoryTypeBits);
+            auto buffer=(AHardwareBuffer*)target;
+            AHardwareBuffer_Desc d{};
+            AHardwareBuffer_describe(buffer,&d);
+            if(d.format!=AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM || d.width<w || d.height<h ||
+               d.layers!=1 || !(d.usage&AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT))return VK_ERROR_FORMAT_NOT_SUPPORTED;
+            auto get=(PFN_vkGetAndroidHardwareBufferPropertiesANDROID)
+                vkGetDeviceProcAddr(dev,"vkGetAndroidHardwareBufferPropertiesANDROID");
+            if(!get)return VK_ERROR_EXTENSION_NOT_PRESENT;
+            VkAndroidHardwareBufferPropertiesANDROID props{VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
+            CHECK(get(dev,buffer,&props));
+            if(!props.memoryTypeBits)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+            VkExternalMemoryImageCreateInfo ex{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
+            ex.handleTypes=VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+            im.pNext=&ex; im.extent={d.width,d.height,1};
+            im.usage|=VK_IMAGE_USAGE_SAMPLED_BIT;
+            CHECK(vkCreateImage(dev,&im,nullptr,&image));
+            VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+            dedicated.image=image;
+            VkImportAndroidHardwareBufferInfoANDROID importInfo{VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID,&dedicated,buffer};
+            alloc.pNext=&importInfo; alloc.allocationSize=props.allocationSize; alloc.memoryTypeIndex=__builtin_ctz(props.memoryTypeBits);
 #else
-        im.tiling=VK_IMAGE_TILING_LINEAR;
-        CHECK(vkCreateImage(dev,&im,nullptr,&image));
-        VkMemoryRequirements req;
-        vkGetImageMemoryRequirements(dev,image,&req);
-        VkPhysicalDeviceMemoryProperties mp;
-        vkGetPhysicalDeviceMemoryProperties(gpu,&mp);
-        u32 k=0;
-        for(;k<mp.memoryTypeCount;k++)if((req.memoryTypeBits&(1u<<k)) &&
-            (mp.memoryTypes[k].propertyFlags&VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))break;
-        if(k==mp.memoryTypeCount)return VK_ERROR_MEMORY_MAP_FAILED;
-        alloc.memoryTypeIndex=k; alloc.allocationSize=req.size;
+            im.tiling=VK_IMAGE_TILING_LINEAR;
+            CHECK(vkCreateImage(dev,&im,nullptr,&image));
+            VkMemoryRequirements req;
+            vkGetImageMemoryRequirements(dev,image,&req);
+            VkPhysicalDeviceMemoryProperties mp;
+            vkGetPhysicalDeviceMemoryProperties(gpu,&mp);
+            u32 k=0;
+            for(;k<mp.memoryTypeCount;k++)if((req.memoryTypeBits&(1u<<k)) &&
+                (mp.memoryTypes[k].propertyFlags&VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))break;
+            if(k==mp.memoryTypeCount)return VK_ERROR_MEMORY_MAP_FAILED;
+            alloc.memoryTypeIndex=k; alloc.allocationSize=req.size;
 #endif
+        }
         CHECK(vkAllocateMemory(dev,&alloc,nullptr,&mem));
         CHECK(vkBindImageMemory(dev,image,mem,0));
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -404,6 +475,11 @@ struct Renderer : PipelineState {
         CHECK(vkResetCommandPool(dev,pool,0));
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         CHECK(vkBeginCommandBuffer(cmd,&begin));
+        if(localBytes){
+            auto d=b.ops[0].data;
+            if(preload!=bool(d[4]||d[7]))return VK_ERROR_FEATURE_NOT_PRESENT;
+            if(preload)copyLocal(true);
+        }
         VkRect2D area{{0,0},{w,h}};
         for(u32 j=0;j<MaxPrograms;j++){
             auto& state=slot(j);
@@ -427,7 +503,7 @@ struct Renderer : PipelineState {
                 memcpy(&clear,d,16);
                 VkRenderPassBeginInfo r{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
 #ifdef __ANDROID__
-                if(d[4]||d[7]){
+                if(!localBytes&&(d[4]||d[7])){
                     VkImageMemoryBarrier acquire{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
                     acquire.oldLayout=acquire.newLayout=VK_IMAGE_LAYOUT_GENERAL;
                     acquire.srcQueueFamilyIndex=VK_QUEUE_FAMILY_FOREIGN_EXT;acquire.dstQueueFamilyIndex=family;
@@ -476,18 +552,21 @@ struct Renderer : PipelineState {
             case End:vkCmdEndRenderPass(cmd);break;
             }
         }
-        VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-        barrier.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        barrier.oldLayout=barrier.newLayout=VK_IMAGE_LAYOUT_GENERAL;
-        barrier.image=image; barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        if(localBytes)copyLocal(false);
+        else{
+            VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            barrier.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            barrier.oldLayout=barrier.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+            barrier.image=image; barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
 #ifdef __ANDROID__
-        barrier.srcQueueFamilyIndex=family; barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_FOREIGN_EXT;
+            barrier.srcQueueFamilyIndex=family; barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_FOREIGN_EXT;
 #else
-        barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-        barrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
+            barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
 #endif
-        vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_HOST_BIT,
-            0,0,nullptr,0,nullptr,1,&barrier);
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_HOST_BIT,
+                0,0,nullptr,0,nullptr,1,&barrier);
+        }
         CHECK(vkEndCommandBuffer(cmd));
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         submit.commandBufferCount=1; submit.pCommandBuffers=&cmd;
@@ -504,13 +583,23 @@ static void serve(int s,Renderer& r){
         if(n<0 && errno==EINTR)continue;
         if(n<=0)return;
         int32_t status=VK_ERROR_FEATURE_NOT_PRESENT;
+        bool batch=false;
         if(n>=4 && (packet.magic==TextureMagic||packet.magic==DualMagic||packet.magic==ProgramMagic))status=r.upload(packet,u32(n));
         else if(n>=16 && n<=ssize_t(sizeof(Batch))){
+            batch=true;
             Batch b;
             memcpy(&b,&packet,n);
             status=r.replay(b,u32(n));
         }
+        if(batch&&r.localBytes&&!status){
+            VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,nullptr,r.scratchMemory,0,VK_WHOLE_SIZE};
+            status=vkInvalidateMappedMemoryRanges(r.dev,1,&range);
+        }
         if(send(s,&status,sizeof status,MSG_NOSIGNAL)!=sizeof status || status!=VK_SUCCESS)return;
+        if(batch&&r.localBytes){
+            exchangePixels(s,(u8*)r.pixels,r.localBytes,true);
+            return;
+        }
     }
 }
 }
@@ -524,4 +613,18 @@ extern "C" __attribute__((visibility("default"))) void malemony_render(int s,voi
     malevk::Renderer renderer;
     int32_t status=renderer.init(target,w,h);
     if(send(s,&status,sizeof status,MSG_NOSIGNAL)==sizeof status && !status)malevk::serve(s,renderer);
+}
+extern "C" __attribute__((visibility("default"))) void malemony_local(int s,const DMsg* msg){
+    timeval timeout{10,0};
+    setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof timeout);
+    setsockopt(s,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof timeout);
+    malevk::Renderer renderer;
+    int32_t status=renderer.init(nullptr,msg->w,msg->h,false,msg);
+    if(send(s,&status,sizeof status,MSG_NOSIGNAL)!=sizeof status||status)return;
+    if(renderer.preload){
+        if(!malevk::exchangePixels(s,(u8*)renderer.pixels,renderer.localBytes,false))return;
+        VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,nullptr,renderer.scratchMemory,0,VK_WHOLE_SIZE};
+        if(vkFlushMappedMemoryRanges(renderer.dev,1,&range)!=VK_SUCCESS)return;
+    }
+    malevk::serve(s,renderer);
 }

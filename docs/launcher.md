@@ -328,3 +328,24 @@ low ordinary sampler limit using the host update-after-bind path.
 The V26 trace also shows a rejected two-attachment pass starting with
 R8 and graphics pipeline failures. Multiple color attachments and
 offscreen R8 framebuffers remain outside this release's rendering path.
+
+### Malemony V28 — offscreen framebuffers
+
+V27 allocated local images but rejected every local framebuffer. V28 can
+render a single guest-owned R8, RGBA8 or BGRA8 UNORM color attachment.
+The image must match the framebuffer size, have one sample and use the
+color attachment usage bit. The host checks the dimensions, format and
+byte count before allocating GPU memory.
+
+Each pass uses a separate socket and host Vulkan target. LOAD and partial
+clear operations upload the old pixels first. After GPU completion the
+guest receives the resulting image in packets of at most 32 KiB. This
+synchronous round trip can be expensive on large targets. The existing
+Android hardware buffer path still handles display layers.
+
+The log distinguishes "offscreen render completed" from "host render
+completed". Neither message alone proves a frame reached the panel.
+The native regression tests render a mesh, clear a subrectangle and
+reload the image in another pass for each supported format. They also
+check that invalid formats, lengths and packet sizes are rejected.
+The two-attachment R8 pass in the V26 log remains unsupported.

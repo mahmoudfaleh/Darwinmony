@@ -351,22 +351,39 @@ struct Target {
     int fd=-1;
     void* buffer{};
     bool acquired=false,external=false;
+    VkDevice owner{};
+    VkImage local{};
     VkResult render(malevk::Recorder& rec,const DrawState* draws,u32 count){
         if(external&&fd<0)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
         if(!external&&!acquired)return VK_ERROR_OUT_OF_DATE_KHR;
-        if(fd<0)return VK_SUCCESS; // Headless presentation discards pixels.
+        if(fd<0&&!local)return VK_SUCCESS; // Headless presentation discards pixels.
+        DMsg msg{};
+        u8* pixels=nullptr;
+        if(local){
+            auto im=guest(owner)->image(local);
+            u32 pitch=0;
+            if(!im||im->imported||!(pixels=guest(owner)->pixels(im,pitch))||pitch!=w*im->bpp())
+                return VK_ERROR_MEMORY_MAP_FAILED;
+            msg.type=D_MALEMONY_LOCAL;msg.w=w;msg.h=h;msg.fmt=im->format;
+            msg.size=im->bytes();
+            auto begin=rec.b.ops[0].data;
+            msg.n=begin[4]||begin[7]; // LOAD or partial clear needs the old image.
+        }
         malevk::Session session;
-        auto r=session.open(fd);
+        auto r=session.open(fd,-1,local?&msg:nullptr);
         if(r){trace("error: renderer connection or buffer import");return r;}
+        if(msg.n&&!exchangePixels(session.s,pixels,msg.size,true))return VK_ERROR_DEVICE_LOST;
         for(u32 i=0;i<count;i++){
-            r=draws[i].sendProgram(session.s,i,VkImage(this),rec.b);
+            r=draws[i].sendProgram(session.s,i,local?local:VkImage(this),rec.b);
             if(r){trace("error: shader or geometry upload");return r;}
         }
         r=rec.submit(session.s);
+        if(!r&&local&&!exchangePixels(session.s,pixels,msg.size,false))return VK_ERROR_DEVICE_LOST;
         if(r)trace("error: queue submission");
         else {
-            static bool submitted;
-            if(!__atomic_exchange_n(&submitted,true,__ATOMIC_RELAXED))trace("host render completed");
+            static bool submitted[2]{};
+            if(!__atomic_exchange_n(&submitted[local?1:0],true,__ATOMIC_RELAXED))
+                trace(local?"offscreen render completed":"host render completed");
         }
         return r;
     }

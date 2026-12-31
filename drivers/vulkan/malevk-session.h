@@ -1,6 +1,7 @@
 #pragma once
 #include "link.h"
 #include "malevk.h"
+#include "malevk-rows.h"
 
 namespace malevk {
 // One endpoint per allocator-backed target. Ownership of a supplied
@@ -11,7 +12,7 @@ struct Session {
     Session(const Session&)=delete;
     Session& operator=(const Session&)=delete;
     ~Session(){ if(s>=0)close(s); }
-    VkResult open(int target,int endpoint=-1){
+    VkResult open(int target,int endpoint=-1,const DMsg* local=nullptr){
         if(s>=0)return VK_ERROR_INITIALIZATION_FAILED;
         s=endpoint>=0?endpoint:d_connect();
         if(s<0)return VK_ERROR_INITIALIZATION_FAILED;
@@ -20,7 +21,8 @@ struct Session {
         setsockopt(s,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof timeout);
         DMsg msg{};
         msg.type=D_MALEMONY_GPU;
-        if(!d_send(s,msg,D_HEAD,&target,1))return VK_ERROR_DEVICE_LOST;
+        if(local)msg=*local;
+        if(!d_send(s,msg,D_HEAD,local?nullptr:&target,local?0:1))return VK_ERROR_DEVICE_LOST;
         int32_t status;
         ssize_t n;
         do n=recv(s,&status,sizeof status,MSG_TRUNC);while(n<0&&errno==EINTR);

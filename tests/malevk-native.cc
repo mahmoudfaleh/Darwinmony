@@ -6,7 +6,7 @@
 #include <initializer_list>
 #include <thread>
 static int endpoint;
-static int connections[2],pending=0;
+static int connections[3],pending=0;
 static int localConnect(){return pending?connections[--pending]:dup(endpoint);}
 #define d_connect localConnect
 #define vkGetDeviceProcAddr guestGetDeviceProcAddr
@@ -328,6 +328,94 @@ int main(){
     requirements(d,coverage,&need);assert(need.size==513);
     destroyImage(d,coverage,nullptr);
     MeshTest mesh(d,VkRenderPass(1),guestGetDeviceProcAddr);
+    {
+        DMsg bad{};bad.fmt=VK_FORMAT_R8_UNORM;bad.size=256*128-1;
+        Renderer check;
+        assert(check.init(nullptr,256,128,false,&bad)==VK_ERROR_FORMAT_NOT_SUPPORTED);
+        bad.size++;bad.n=2;
+        assert(check.init(nullptr,256,128,false,&bad)==VK_ERROR_FORMAT_NOT_SUPPORTED);
+        bad.n=0;bad.fmt=VK_FORMAT_D32_SFLOAT;
+        assert(check.init(nullptr,256,128,false,&bad)==VK_ERROR_FORMAT_NOT_SUPPORTED);
+        int pair[2];assert(!socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair));
+        u8 raw[4]{};
+        assert(send(pair[0],raw,3,0)==3&&!exchangePixels(pair[1],raw,4,false));
+        assert(send(pair[0],raw,4,0)==4&&!exchangePixels(pair[1],raw,3,false));
+        close(pair[0]);close(pair[1]);
+        puts("Rejected invalid offscreen formats, sizes and truncated or oversized packets");
+    }
+    // Local image passes use the actual host renderer and the guest's byte transport.
+    for(auto format:{VK_FORMAT_R8_UNORM,VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_B8G8R8A8_UNORM}){
+        auto info=im;info.pNext=nullptr;info.format=format;info.usage=151;
+        VkImage offscreen{};
+        assert(!createImage(d,&info,nullptr,&offscreen));
+        VkMemoryRequirements req{};requirements(d,offscreen,&req);
+        VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,req.size,0};
+        VkDeviceMemory mem{};
+        assert(!allocate(d,&mi,nullptr,&mem)&&!bindImage(d,offscreen,mem,0));
+        VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        viewInfo.image=offscreen;viewInfo.viewType=VK_IMAGE_VIEW_TYPE_2D;viewInfo.format=format;
+        viewInfo.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        VkImageView v{};assert(!view(d,&viewInfo,nullptr,&v));
+        VkAttachmentDescription a{};
+        a.format=format;a.samples=VK_SAMPLE_COUNT_1_BIT;a.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
+        a.storeOp=VK_ATTACHMENT_STORE_OP_STORE;a.finalLayout=VK_IMAGE_LAYOUT_GENERAL;
+        VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_GENERAL};
+        VkSubpassDescription sub{};sub.colorAttachmentCount=1;sub.pColorAttachments=&ref;
+        VkRenderPassCreateInfo pi{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        pi.attachmentCount=pi.subpassCount=1;pi.pAttachments=&a;pi.pSubpasses=&sub;
+        VkRenderPass clearPass{},keepPass{};
+        assert(!wsi::pass(d,&pi,nullptr,&clearPass));
+        a.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;a.initialLayout=VK_IMAGE_LAYOUT_GENERAL;
+        assert(!wsi::pass(d,&pi,nullptr,&keepPass));
+        VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,nullptr,0,clearPass,1,&v,256,128,1};
+        VkFramebuffer fb{};assert(!framebuffer(d,&fi,nullptr,&fb));
+        Command c{};c.device=d;
+        auto cb=VkCommandBuffer(&c);
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        assert(!wsi::begin(cb,&bi));
+        VkClearValue color{};color.color.float32[0]=color.color.float32[3]=1;
+        VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        rp.framebuffer=fb;rp.renderPass=clearPass;rp.renderArea.extent={256,128};
+        rp.clearValueCount=1;rp.pClearValues=&color;
+        beginPass(cb,&rp,VK_SUBPASS_CONTENTS_INLINE);
+        mesh.draw(cb);
+        Context::endPass(cb);
+        rp.renderArea={{32,32},{64,64}};
+        beginPass(cb,&rp,VK_SUBPASS_CONTENTS_INLINE);
+        Context::endPass(cb);
+        rp.renderPass=keepPass;rp.renderArea.extent={256,128};rp.renderArea.offset={0,0};
+        rp.clearValueCount=0;rp.pClearValues=nullptr;
+        beginPass(cb,&rp,VK_SUBPASS_CONTENTS_INLINE);
+        Context::endPass(cb);assert(!endCommand(cb));
+        int peers[3];
+        for(int j=0;j<3;j++){
+            int pair[2];assert(!socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair));
+            connections[2-j]=pair[0];peers[j]=pair[1];
+        }
+        pending=3;
+        std::thread render([&]{
+            for(int j=0;j<3;j++){
+                DMsg m{};
+                assert(d_recv(peers[j],m,nullptr)&&m.type==D_MALEMONY_LOCAL&&m.n==unsigned(j>0));
+                malemony_local(peers[j],&m);close(peers[j]);
+            }
+        });
+        VkSubmitInfo work{VK_STRUCTURE_TYPE_SUBMIT_INFO};work.commandBufferCount=1;work.pCommandBuffers=&cb;
+        assert(!submit(q,1,&work,nullptr)&&!pending);
+        render.join();
+        void* pixels=nullptr;assert(!map(d,mem,0,req.size,0,&pixels));
+        auto bytes=(u8*)pixels;
+        if(format==VK_FORMAT_R8_UNORM)assert(bytes[64*256+64]==255&&bytes[64*256+192]==0);
+        else{
+            assert(!memcmp(bytes+4*(64*256+64),format==VK_FORMAT_B8G8R8A8_UNORM?"\0\0\xff\xff":"\xff\0\0\xff",4));
+            assert(!memcmp(bytes+4*(64*256+192),"\0\xff\0\xff",4));
+        }
+        unmap(d,mem);
+        destroyFramebuffer(d,fb,nullptr);destroyView(d,v,nullptr);
+        destroyPass(d,clearPass,nullptr);destroyPass(d,keepPass,nullptr);
+        destroyImage(d,offscreen,nullptr);drop(d,mem,nullptr);
+    }
+    puts("R8, RGBA8 and BGRA8 guest offscreen draws, partial clears and LOAD passed");
     VkDescriptorSetLayoutBinding binding{7,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
     VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,1,&binding};
     VkDescriptorSetLayout sl;
