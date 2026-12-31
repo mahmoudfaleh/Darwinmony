@@ -48,6 +48,13 @@ static void VKAPI_CALL properties(VkPhysicalDevice handle,VkPhysicalDeviceProper
     out->limits.maxPerStageDescriptorSamplers=2;
     out->limits.maxBoundDescriptorSets=4;
     auto& l=out->limits;
+    // The bridge matches up to 16 vec4 locations between shader stages.
+    l.maxVertexOutputComponents=l.maxFragmentInputComponents=64;
+    l.maxDescriptorSetStorageBuffers=l.maxPerStageDescriptorStorageBuffers=malevk::MaxBlocks;
+    l.maxDescriptorSetUniformBuffers=l.maxPerStageDescriptorUniformBuffers=malevk::MaxBlocks;
+    l.maxDescriptorSetSamplers=l.maxPerStageDescriptorSampledImages=l.maxDescriptorSetSampledImages=2;
+    l.maxPerStageResources=malevk::MaxBindings;
+    l.maxStorageBufferRange=malevk::StorageBytes;l.maxUniformBufferRange=malevk::UniformBytes;
     l.maxPerStageDescriptorInputAttachments=l.maxDescriptorSetInputAttachments=1;
     l.maxVertexInputAttributes=l.maxVertexInputBindings=1;
     l.maxVertexInputAttributeOffset=2040;l.maxVertexInputBindingStride=2048;
@@ -128,7 +135,7 @@ static void properties2(VkPhysicalDevice d,VkPhysicalDeviceProperties2* p){
             ((VkPhysicalDeviceTimelineSemaphoreProperties*)q)->maxTimelineSemaphoreValueDifference=UINT64_MAX;
         if(q->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES){
             auto props=(VkPhysicalDeviceMaintenance3Properties*)q;
-            props->maxPerSetDescriptors=2;
+            props->maxPerSetDescriptors=malevk::MaxBindings;
             props->maxMemoryAllocationSize=BlockBytes;
         }
     }

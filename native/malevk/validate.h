@@ -9,6 +9,19 @@ namespace malevk {
 struct ShaderLayout {
     struct Slot {u32 set,binding,stages;bool input;};
     Slot slots[2]{};
+    Geometry::Block buffers[MaxBlocks]{};
+    u32 stages[MaxBlocks]{},blocks=0;
+    bool block(u32 set,u32 binding,u32 type,u32 stage){
+        for(u32 i=0;i<blocks;i++){
+            auto b=buffers[i];
+            if(b.set==set&&b.binding==binding){
+                if(type!=b.type||(stages[i]&stage))return false;
+                stages[i]|=stage;
+                return true;
+            }
+        }
+        return false;
+    }
     u32 count=0,sets=0,components=0;
     u32 varyings[16]{};
     bool add(u32 set,u32 binding,u32 stage,bool input){
@@ -39,6 +52,7 @@ struct ShaderLayout {
         struct Id {
             u32 inputIndex,set,binding,element,kind,location,stride,constant,size;
             u32 offset[16];
+            u32 blockKind,readOnly,members;
         };
         auto ids=(Id*)calloc(code[3],sizeof(Id));
         if(!ids)return false;
@@ -52,6 +66,8 @@ struct ShaderLayout {
                 ok=!entry && p[1]==(fragment?4u:0u) && !strcmp((const char*)(p+3),"main");
                 entry=true;break;
             case 71: // OpDecorate
+                if(p[2]==2||p[2]==3)ids[p[1]].blockKind=p[2];
+                if(p[2]==24)ids[p[1]].readOnly=~0u;
                 if(p[2]==43)ids[p[1]].inputIndex=p[3]==0?1:2;
                 if(p[2]==6)ids[p[1]].stride=p[3];
                 if(p[2]==34)ids[p[1]].set=p[3]+1;
@@ -60,6 +76,7 @@ struct ShaderLayout {
                 if(p[2]==31||p[2]==32)ok=false; // component packing or dual source
                 break;
             case 72:
+                if(p[3]==24&&p[2]<32)ids[p[1]].readOnly|=1u<<p[2];
                 if(p[3]==35 && p[2]<16 && p[4]<64)ids[p[1]].offset[p[2]]=p[4]+1;
                 break;
             case 73:case 74:case 75:ok=false;break;
@@ -84,6 +101,7 @@ struct ShaderLayout {
             }
             case 30:{ // Struct extent from declared member offsets
                 auto& s=ids[p[1]];
+                s.members=n-2;
                 u32 extent=0;
                 if(n>18)break;
                 for(u32 j=2;j<n;j++){
@@ -108,6 +126,16 @@ struct ShaderLayout {
                     ok=v.set && v.binding && (type.kind==2||(type.kind==3&&v.inputIndex==1)) && add(v.set-1,v.binding-1,
                         fragment?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT,type.kind==3);
                     break;
+                case 2:case 12:{
+                    // Uniform + BufferBlock (SPIR-V 1.0) or StorageBuffer + Block.
+                    bool storage=p[3]==12||type.blockKind==3;
+                    bool readOnly=v.readOnly||type.readOnly==~0u||
+                        (type.members<32&&type.readOnly==((1u<<type.members)-1));
+                    ok=v.set&&v.binding&&type.blockKind&&(!storage||readOnly)&&
+                        block(v.set-1,v.binding-1,storage?VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                              fragment?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT);
+                    break;
+                }
                 case 1:case 3:{
                     if(!v.location)break; // built-ins
                     u32 loc=v.location-1;
@@ -138,12 +166,15 @@ struct ShaderLayout {
         if(u.magic==ProgramMagic){
             memcpy(&g,u.data+(u.vsBytes+u.fsBytes)/4,sizeof g);
             components=g.components;
+            blocks=g.blocks;
+            for(u32 i=0;i<blocks;i++)buffers[i]=g.buffers[i];
         }
         if(!stage(u.data,u.vsBytes/4,false)||!stage(u.data+u.vsBytes/4,u.fsBytes/4,true))return false;
         if(u.magic!=ProgramMagic){
             for(u32 i=0;i<count;i++)if(slots[i].input)return false;
             return count==u.count();
         }
+        for(u32 i=0;i<blocks;i++)if(stages[i]&&sets<=buffers[i].set)sets=buffers[i].set+1;
         if(count!=g.samples)return false;
         for(u32 i=0;i<count;i++)
             if(slots[i].input!=(!g.images[i].w)||slots[i].set!=g.images[i].set||slots[i].binding!=g.images[i].binding)return false;

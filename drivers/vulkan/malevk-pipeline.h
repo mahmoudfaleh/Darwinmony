@@ -31,13 +31,14 @@ static VkResult layout(VkDevice,const VkPipelineLayoutCreateInfo* ci,const VkAll
     }
     Layout l{};
     l.count=ci->setLayoutCount;
-    u32 total=0;
+    u32 total=0,blocks=0;
     for(u32 i=0;i<l.count;i++){
         if(!ci->pSetLayouts[i])return VK_ERROR_FEATURE_NOT_PRESENT;
         l.sets[i]=*(SetLayout*)ci->pSetLayouts[i];
         total+=l.sets[i].count;
+        for(u32 j=0;j<l.sets[i].count;j++)blocks+=blockType(l.sets[i].types[j]);
     }
-    if(total>2)return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(total-blocks>2||blocks>MaxBlocks)return VK_ERROR_FEATURE_NOT_PRESENT;
     *out=VkPipelineLayout(new Layout(l));
     return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
 }
@@ -105,7 +106,20 @@ static VkResult pipelines(VkDevice d,VkPipelineCache cache,u32 n,const VkGraphic
         auto p=new Program{};
         if(!p)return VK_ERROR_OUT_OF_HOST_MEMORY;
         auto r=build(guest(d),ci[i],*p);
-        if(r){delete p;trace("error: unsupported pipeline state");return r;}
+        if(r){
+#ifdef MALEVK_GUEST_LOG
+            static u32 rejected;
+            if(__atomic_fetch_add(&rejected,1,__ATOMIC_RELAXED)<5){
+                auto& c=ci[i];auto v=c.pVertexInputState;char detail[96];
+                snprintf(detail,sizeof detail,"flags%u_stages%u_attrs%u_bindings%u_topology%u_dynamic%u",
+                    c.flags,c.stageCount,v?v->vertexAttributeDescriptionCount:0,v?v->vertexBindingDescriptionCount:0,
+                    c.pInputAssemblyState?unsigned(c.pInputAssemblyState->topology):0,
+                    c.pDynamicState?c.pDynamicState->dynamicStateCount:0);
+                trace("unsupported pipeline",detail);
+            }
+#endif
+            delete p;return r;
+        }
         out[i]=VkPipeline(p);
     }
     return VK_SUCCESS;

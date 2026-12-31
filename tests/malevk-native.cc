@@ -51,7 +51,9 @@ int main(){
     VkPhysicalDeviceMaintenance3Properties limits{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES};
     VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,&limits};
     discovery::properties2(phys,&props2);
-    assert(limits.maxPerSetDescriptors==2&&limits.maxMemoryAllocationSize==BlockBytes);
+    assert(limits.maxPerSetDescriptors==MaxBindings&&limits.maxMemoryAllocationSize==BlockBytes);
+    assert(props2.properties.limits.maxVertexOutputComponents==64);
+    assert(props2.properties.limits.maxFragmentInputComponents==64);
     VkDescriptorSetLayoutSupport supportInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT};
     VkDescriptorSetLayoutBinding one{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT};
     VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,1,&one};
@@ -291,6 +293,49 @@ int main(){
     assert(wsi::pass(d,&passCreate,nullptr,&invalidPass)==VK_ERROR_FEATURE_NOT_PRESENT);
     shared.attachment=0;
     MeshTest feedback(d,inputPass,guestGetDeviceProcAddr,inputLayout,true);
+    // V22 recorded seven bindings, update-after-bind pool, binding 0 vertex SSBO.
+    // The remaining six are test data. Only bindings zero and six are read.
+    VkDescriptorSetLayoutBinding binds[7]{};
+    VkDescriptorBindingFlags flags23[7]{};
+    for(u32 i=0;i<7;i++){
+        binds[i]={i,i==6?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                  1,VK_SHADER_STAGE_VERTEX_BIT,nullptr};
+        flags23[i]=VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT|VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
+    }
+    VkDescriptorSetLayoutBindingFlagsCreateInfo late{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,nullptr,7,flags23};
+    VkDescriptorSetLayoutCreateInfo blocksInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,&late,
+        VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT,7,binds};
+    VkDescriptorSetLayout blockLayout;
+    flags23[1]=VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT;
+    assert(setLayout(d,&blocksInfo,nullptr,&blockLayout)==VK_ERROR_FEATURE_NOT_PRESENT);
+    flags23[1]=flags23[0];
+    Geometry invalidBlock{};
+    invalidBlock.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    invalidBlock.blocks=1;
+    invalidBlock.buffers[0]={0,0,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,StorageBytes};
+    assert(invalidBlock.valid());
+    invalidBlock.buffers[0].bytes++;
+    assert(!invalidBlock.valid());
+    invalidBlock.buffers[0].bytes=16;
+    invalidBlock.buffers[1]=invalidBlock.buffers[0];invalidBlock.blocks=2;
+    assert(!invalidBlock.valid());
+    assert(!setLayout(d,&blocksInfo,nullptr,&blockLayout));
+    VkDescriptorPoolSize caps23[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,6},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1}};
+    VkDescriptorPoolCreateInfo pool23{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,nullptr,
+        VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,1,2,caps23};
+    VkDescriptorPool blockPool;
+    assert(!descriptorPool(d,&pool23,nullptr,&blockPool));
+    VkDescriptorSetAllocateInfo getBlocks{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,nullptr,blockPool,1,&blockLayout};
+    VkDescriptorSet blockSet;
+    assert(!allocateSets(d,&getBlocks,&blockSet));
+    MeshTest blockMesh(d,VkRenderPass(1),guestGetDeviceProcAddr,blockLayout,false,true);
+    VkBufferCreateInfo bc23{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bc23.size=48;bc23.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    VkBuffer blockBuffer;
+    assert(!createBuffer(d,&bc23,nullptr,&blockBuffer));
+    VkMemoryAllocateInfo alloc23{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,48,0};
+    VkDeviceMemory mem23;
+    assert(!allocate(d,&alloc23,nullptr,&mem23)&&!bindMemory(d,blockBuffer,mem23,0));
     for(int frame=0;frame<5;frame++){
         int pair[2];assert(!socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair));endpoint=pair[0];
         std::thread worker([&]{
@@ -314,6 +359,10 @@ int main(){
         rp.renderPass=frame==3?inputPass:VkRenderPass(1);rp.framebuffer=VkFramebuffer(frame<2?imgs[idx]:frame==4?ext:imported);
         rp.renderArea.extent=ci.imageExtent;rp.clearValueCount=1;rp.pClearValues=&clear;
         beginPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
+        if(frame==2){
+            bindSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,blockMesh.layout,0,1,&blockSet,0,nullptr);
+            blockMesh.draw(cmd);
+        }
         if(frame>=3)mesh.draw(cmd);
         if(frame==3){
             bindSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,feedback.layout,0,1,&inputSet,0,nullptr);
@@ -331,6 +380,17 @@ int main(){
         Context::endPass(cmd);assert(!Context::end(cmd));
         VkSubmitInfo batch{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         batch.commandBufferCount=1;batch.pCommandBuffers=&cmd;
+        if(frame==2){
+            VkDescriptorBufferInfo ranges[]={{blockBuffer,16,16},{blockBuffer,32,VK_WHOLE_SIZE}};
+            VkWriteDescriptorSet writes[2]{};
+            for(u32 j=0;j<2;j++)writes[j]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,blockSet,
+                j*6,0,1,binds[j*6].descriptorType,nullptr,&ranges[j]};
+            updateSets(d,2,writes,0,nullptr);
+            void* ptr=nullptr;
+            assert(!map(d,mem23,0,48,0,&ptr));
+            float data[]={1,1,0,1,0,1,1,1};
+            memcpy((u8*)ptr+16,data,sizeof data);unmap(d,mem23);
+        }
         assert(!submit(q,1,&batch,nullptr));
         close(endpoint);worker.join();close(pair[1]);
         if(frame==3){
@@ -362,12 +422,17 @@ int main(){
             assert(!memcmp(px-64*4,"\0\xff\0\xff",4));
             assert(!memcmp(px+64*4,"\0\0\xff\xff",4));
             puts("Two pipelines, sampled descriptor binding 7 and split frame passed");
+        }else if(frame==2){
+            assert(!memcmp(px,"\0\xff\0\xff",4));
+            puts("Late-bound seven-binding layout with vertex storage and uniform buffers passed");
         }else if(frame==3){
             assert(!memcmp(px,"\xff\xff\0\xff",4));
             puts("Input attachment read of previous green draw produced yellow pixels");
         }else for(int j=0;j<4;j++)assert(px[j]==(j==frame||j==3?255:0));
         vkUnmapMemory(host.dev,host.mem);
     }
+    dropDescriptorPool(d,blockPool,nullptr);dropSetLayout(d,blockLayout,nullptr);
+    destroyBuffer(d,blockBuffer,nullptr);drop(d,mem23,nullptr);
     dropDescriptorPool(d,inputPool,nullptr);dropSetLayout(d,inputLayout,nullptr);
     destroyPass(d,inputPass,nullptr);
     int releaseFd=7;

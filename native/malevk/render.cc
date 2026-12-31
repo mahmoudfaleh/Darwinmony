@@ -21,6 +21,7 @@ struct PipelineState {
     Texture textures[2]{};
     Geometry geometry{};
     VkBuffer mesh{};
+    VkDescriptorBufferInfo ranges[MaxBlocks]{};
     VkDeviceMemory meshMemory{};
     void* mapped=nullptr;
     VkShaderModule shaders[2]{};
@@ -55,13 +56,23 @@ struct PipelineState {
 struct Renderer : PipelineState {
     PipelineState extra[MaxPrograms-1]{};
     PipelineState& slot(u32 id){return id?extra[id-1]:static_cast<PipelineState&>(*this);}
+    bool robust=false;
     VkResult loadGeometry(const Upload& u){
         auto data=u.data+(u.vsBytes+u.fsBytes)/4;
         memcpy(&geometry,data,sizeof geometry);
         u32 bytes=geometry.vertices+geometry.indices;
+        const u32 meshBytes=bytes;
+        if(geometry.blocks&&!robust)return VK_ERROR_FEATURE_NOT_PRESENT;
+        for(u32 i=0;i<geometry.blocks;i++){
+            // 256 satisfies Vulkan's maximum required uniform/storage alignment.
+            bytes=(bytes+255u)&~255u;
+            ranges[i]={VK_NULL_HANDLE,bytes,geometry.buffers[i].bytes};
+            bytes+=geometry.buffers[i].bytes;
+        }
         if(!bytes)return VK_SUCCESS;
         VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         info.size=bytes;info.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        if(geometry.blocks)info.usage|=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
         CHECK(vkCreateBuffer(dev,&info,nullptr,&mesh));
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(dev,mesh,&req);
@@ -69,7 +80,15 @@ struct Renderer : PipelineState {
         CHECK(allocator.allocate(memoryTypes,req,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,&meshMemory));
         CHECK(vkBindBufferMemory(dev,mesh,meshMemory,0));
         CHECK(vkMapMemory(dev,meshMemory,0,bytes,0,&mapped));
-        memcpy(mapped,data+sizeof geometry/4,bytes);
+        auto src=(const u8*)data+sizeof geometry;
+        memset(mapped,0,bytes);
+        memcpy(mapped,src,meshBytes);
+        src+=meshBytes+geometry.imageBytes();
+        for(u32 i=0;i<geometry.blocks;i++){
+            auto& r=ranges[i];r.buffer=mesh;
+            memcpy((u8*)mapped+r.offset,src,r.range);
+            src+=r.range;
+        }
         return VK_SUCCESS;
     }
     VkPhysicalDeviceMemoryProperties memoryTypes{};
@@ -129,6 +148,11 @@ struct Renderer : PipelineState {
         float priority=1;
         VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,nullptr,0,family,1,&priority};
         VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+        VkPhysicalDeviceFeatures available{},enabled{};
+        vkGetPhysicalDeviceFeatures(gpu,&available);
+        robust=available.robustBufferAccess;
+        enabled.robustBufferAccess=available.robustBufferAccess;
+        dc.pEnabledFeatures=&enabled;
         dc.queueCreateInfoCount=1; dc.pQueueCreateInfos=&qi;
 #ifdef __ANDROID__
         const char* ext[]={"VK_ANDROID_external_memory_android_hardware_buffer","VK_EXT_queue_family_foreign"};
@@ -231,7 +255,10 @@ struct Renderer : PipelineState {
             if(spec.slots[i].input)textures[i].dev=dev;
             else CHECK(textures[i].init(dev,memoryTypes,u,i,geometry));
         }
-        if(spec.count){CHECK(textures[0].descriptors(textures,spec,view));}
+        if(spec.sets){
+            textures[0].dev=dev;
+            CHECK(textures[0].descriptors(textures,spec,view,ranges));
+        }
         return makePipeline(&u);
     }
     VkResult makePipeline(const Upload* u=nullptr){

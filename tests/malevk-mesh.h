@@ -11,6 +11,9 @@ static const uint32_t sampledFragment[]={
 static const uint32_t inputFragment[]={
 #include "../native/malevk/input.frag.inc"
 };
+static const uint32_t blockVertex[]={
+#include "../native/malevk/blocks.vert.inc"
+};
 struct MeshTest {
     PFN_vkDestroyPipeline callDestroyPipeline;
     PFN_vkDestroyPipelineLayout callDestroyPipelineLayout;
@@ -36,7 +39,7 @@ struct MeshTest {
     VkPipelineLayout layout;
     VkBuffer buffer;
     VkDeviceMemory memory;
-    explicit MeshTest(VkDevice device,VkRenderPass pass,PFN_vkGetDeviceProcAddr get,VkDescriptorSetLayout sample=nullptr,bool feedback=false):d(device){
+    explicit MeshTest(VkDevice device,VkRenderPass pass,PFN_vkGetDeviceProcAddr get,VkDescriptorSetLayout sample=nullptr,bool feedback=false,bool blocks=false):d(device){
 #define LOAD(n) call##n=(PFN_vk##n)get(d,"vk" #n);assert(call##n);
         LOAD(DestroyPipeline)
         LOAD(DestroyPipelineLayout)
@@ -60,9 +63,9 @@ struct MeshTest {
 #undef LOAD
         VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         VkShaderModule modules[2];
-        sm.codeSize=sizeof(meshVertex);sm.pCode=meshVertex;
+        sm.codeSize=blocks?sizeof(blockVertex):sizeof(meshVertex);sm.pCode=blocks?blockVertex:meshVertex;
         assert(!callCreateShaderModule(d,&sm,nullptr,&modules[0]));
-        sm.codeSize=feedback?sizeof(inputFragment):sample?sizeof(sampledFragment):sizeof(meshFragment);sm.pCode=feedback?inputFragment:sample?sampledFragment:meshFragment;
+        sm.codeSize=blocks?sizeof(meshFragment):feedback?sizeof(inputFragment):sample?sizeof(sampledFragment):sizeof(meshFragment);sm.pCode=blocks?meshFragment:feedback?inputFragment:sample?sampledFragment:meshFragment;
         assert(!callCreateShaderModule(d,&sm,nullptr,&modules[1]));
         VkPipelineShaderStageCreateInfo stages[2]={
             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,modules[0],"main"},

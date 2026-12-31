@@ -7,20 +7,38 @@ constexpr u32 TextureMagic=0x3154584d, DualMagic=0x3254584d, MaxEdge=128, MaxSha
 constexpr u32 MaxPixels=MaxEdge*MaxEdge;
 // Program records carry shaders followed by one interleaved vertex stream
 // and indices normalized to uint32. All sizes below are in bytes.
-constexpr u32 ProgramMagic=0x3354584d;
+constexpr u32 ProgramMagic=0x3454584d;
+constexpr u32 MaxBlocks=8,MaxBindings=MaxBlocks+2;
+constexpr u32 UniformBytes=16384,StorageBytes=65536;
 struct Geometry {
     u32 topology,cull,front,mask,blend,components,stride,offset,vertices,indices;
     // A zero-by-zero record references input attachment zero, with no inline pixels.
     struct Sample {u32 set,binding,w,h;};
     u32 samples;
     Sample images[2];
+    // Read-only buffer snapshots follow the sampled image payload.
+    struct Block {u32 set,binding,type,bytes;};
+    u32 blocks;
+    Block buffers[MaxBlocks];
+    u32 blockBytes()const{
+        u32 n=0;
+        for(u32 i=0;i<blocks;i++)n+=buffers[i].bytes;
+        return n;
+    }
     u32 imageBytes()const{
         u32 n=0;
         for(u32 i=0;i<samples;i++)n+=images[i].w*images[i].h*4;
         return n;
     }
     bool valid()const{
-        if(samples>2)return false;
+        if(samples>2||blocks>MaxBlocks)return false;
+        for(u32 i=0;i<blocks;i++){
+            auto b=buffers[i];
+            if(b.set>=4||b.binding>=1024||(b.type!=6&&b.type!=7)||!b.bytes||
+               b.bytes>(b.type==6?UniformBytes:StorageBytes))return false;
+            for(u32 j=0;j<i;j++)if(buffers[j].set==b.set&&buffers[j].binding==b.binding)return false;
+            for(u32 j=0;j<samples;j++)if(images[j].set==b.set&&images[j].binding==b.binding)return false;
+        }
         for(u32 i=0;i<samples;i++){
             auto s=images[i];
             if((!s.w)!=(!s.h)||s.w>MaxEdge||s.h>MaxEdge||s.set>=4||s.binding>=1024)return false;
@@ -44,7 +62,7 @@ struct Upload {
             if(width<sizeof(Geometry)||width>2*MaxPixels*4||height>=MaxPrograms)return false;
             Geometry g;
             memcpy(&g,data+(vsBytes+fsBytes)/4,sizeof g);
-            if(!g.valid()||width!=sizeof(g)+g.vertices+g.indices+g.imageBytes())return false;
+            if(!g.valid()||width!=sizeof(g)+g.vertices+g.indices+g.imageBytes()+g.blockBytes())return false;
         }else if((magic!=TextureMagic&&magic!=DualMagic)||!width||!height||width>MaxEdge||height>MaxEdge)return false;
         for(u32 i=0;i<2;i++){
             auto code=data+(i?vsBytes/4:0);

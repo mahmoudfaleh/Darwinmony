@@ -229,3 +229,27 @@ converted views from raw transfers and color output. Tests use the recorded
 
 Run sh tests/malevk.sh with the Vulkan and SPIRV-Tools dependencies.
 The feedback test checks that a second shader reads green and outputs yellow.
+
+### V23 shader stage limits and buffer descriptors
+
+V22 reported zero vertex output entries to DDGR. Its driver trace also
+showed a seven-binding layout with the update-after-bind pool flag and a
+vertex storage buffer at binding zero. The remaining binding types were
+absent from that trace. V23 logs the first two large layouts and first
+two rejected layouts, up to ten bindings each, without buffer contents.
+
+The guest now reports 64 components for vertex output and fragment input
+to match the 16 four-component locations in shader validation. A program
+can forward up to eight single uniform or read-only storage buffer bindings
+and two image bindings. Uniform ranges are limited to 16 KiB each and
+storage ranges to 64 KiB. Geometry, textures and buffer data share the
+128 KiB payload limit. The bridge captures descriptor updates made before
+synchronous submission. It does not implement descriptor arrays, writes
+from shaders or updates to submissions already in flight.
+
+V23 changes the program packet version. Keep the guest and host libraries
+together. The host checks resource types against SPIR-V, requires robust
+buffer access for these packets and aligns buffer snapshots to 256 bytes.
+The native test uses a synthetic seven-binding layout, updates two bindings
+after recording and checks the rendered color. Variable descriptor counts,
+oversized ranges and duplicate bindings are rejected in regression tests.

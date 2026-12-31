@@ -162,12 +162,27 @@ struct DrawState {
         if(geo.components)geo.vertices=vertexBytes;
         if(indexed)geo.indices=count*4;
         TextureSource sources[2]{};
+        const u8* blocks[MaxBlocks]{};
         for(u32 i=0;i<p->layout.count;i++){
             auto& layout=p->layout.sets[i];
             if(!layout.count)continue;
             auto set=sets[i];
             if(!set||!set->allocated||memcmp(&set->layout,&layout,sizeof layout))return VK_ERROR_FEATURE_NOT_PRESENT;
             for(u32 j=0;j<layout.count;j++){
+                if(blockType(layout.types[j])){
+                    auto& info=set->buffers[j];
+                    auto b=(Buffer*)info.buffer;
+                    if(!b)continue; // Host reflection rejects a missing shader resource.
+                    bool storage=layout.types[j]==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    if(!b->data||!(b->usage&(storage?VK_BUFFER_USAGE_STORAGE_BUFFER_BIT:VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT))||
+                       info.offset>=b->size||info.offset%16||geo.blocks>=MaxBlocks)return VK_ERROR_FEATURE_NOT_PRESENT;
+                    auto remaining=b->size-info.offset;
+                    auto size=info.range==VK_WHOLE_SIZE?remaining:info.range;
+                    if(!size||size>remaining||size>(storage?StorageBytes:UniformBytes))return VK_ERROR_FEATURE_NOT_PRESENT;
+                    blocks[geo.blocks]=b->data+info.offset;
+                    geo.buffers[geo.blocks++]={i,layout.bindings[j],layout.types[j],u32(size)};
+                    continue;
+                }
                 if(layout.types[j]==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT){
                     if(geo.samples>=2||set->images[j]!=target)return VK_ERROR_FEATURE_NOT_PRESENT;
                     geo.images[geo.samples++]={i,layout.bindings[j],0,0};
@@ -182,10 +197,10 @@ struct DrawState {
                     image->w>MaxEdge?MaxEdge:image->w,image->h>MaxEdge?MaxEdge:image->h};
             }
         }
-        if(!geo.valid()||sizeof(geo)+geo.vertices+geo.indices+geo.imageBytes()>2*MaxPixels*4)return VK_ERROR_FEATURE_NOT_PRESENT;
+        if(!geo.valid()||sizeof(geo)+geo.vertices+geo.indices+geo.imageBytes()+geo.blockBytes()>2*MaxPixels*4)return VK_ERROR_FEATURE_NOT_PRESENT;
         auto packet=(Upload*)malloc(sizeof(Upload));
         if(!packet)return VK_ERROR_OUT_OF_HOST_MEMORY;
-        packet->magic=ProgramMagic;packet->width=sizeof(geo)+geo.vertices+geo.indices+geo.imageBytes();packet->height=slot;
+        packet->magic=ProgramMagic;packet->width=sizeof(geo)+geo.vertices+geo.indices+geo.imageBytes()+geo.blockBytes();packet->height=slot;
         packet->vsBytes=p->vs;packet->fsBytes=p->fs;
         memcpy(packet->data,p->code,p->vs+p->fs);
         auto ptr=(u8*)packet->data+p->vs+p->fs;
@@ -201,6 +216,10 @@ struct DrawState {
             auto n=geo.images[i].w*geo.images[i].h*4;
             if(!n)continue;
             sources[i].pack(ptr,geo.images[i].w,geo.images[i].h);ptr+=n;
+        }
+        for(u32 i=0;i<geo.blocks;i++){
+            auto n=geo.buffers[i].bytes;
+            memcpy(ptr,blocks[i],n);ptr+=n;
         }
         auto bytes=packet->bytes();
         ssize_t n;

@@ -50,7 +50,7 @@ struct Guest {
         pitch=i->w*i->bpp();
         return m?(u8*)m->data+i->offset:nullptr;
     }
-    Slot memory[HeapSlots],modules[8];
+    Slot memory[HeapSlots],modules[128];
     u64 serial=0;
     u32 used=0;
     ~Guest(){
@@ -146,7 +146,17 @@ void VKAPI_CALL unmap(VkDevice d,VkDeviceMemory handle){
 VkResult VKAPI_CALL shader(VkDevice d,const VkShaderModuleCreateInfo* info,const VkAllocationCallbacks* cb,VkShaderModule* out){
     if(!d||!info||!out||cb||info->pNext||info->flags||info->sType!=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO||
        !info->pCode||info->codeSize<20||info->codeSize%4||info->codeSize>MaxShaderWords*4||
-       info->pCode[0]!=0x07230203)return VK_ERROR_FEATURE_NOT_PRESENT;
+       info->pCode[0]!=0x07230203){
+#ifdef MALEVK_GUEST_LOG
+        static u32 failures;
+        if(info&&__atomic_fetch_add(&failures,1,__ATOMIC_RELAXED)<3){
+            char detail[96];
+            snprintf(detail,sizeof detail,"bytes%u_flags%u_chain%u",unsigned(info->codeSize),info->flags,unsigned(info->pNext!=nullptr));
+            wsi::trace("unsupported shader",detail);
+        }
+#endif
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
     auto g=guest(d);
     auto m=g->create(g->modules,u32(info->codeSize));
     if(!m)return VK_ERROR_OUT_OF_HOST_MEMORY;
