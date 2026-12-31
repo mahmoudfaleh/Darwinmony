@@ -80,7 +80,7 @@ before reporting success. With the extensions available in V14 the local
 loader test resolved 13, missing `vkImportSemaphoreFdKHR` and
 `vkGetSemaphoreFdKHR`. V15 resolves all 15 locally.
 
-Look for `Renderer device functions 16/16` in the GPU driver log. Stage 14
+Look for `Renderer device functions 19/19` in the GPU driver log. Stage 14
 identifies missing functions by name and stage 15 indicates a missing
 queue2 lookup. This probe runs in its own process. A pass cannot establish
 that the real renderer finished initializing. The runtime records whether
@@ -349,3 +349,37 @@ The native regression tests render a mesh, clear a subrectangle and
 reload the image in another pass for each supported format. They also
 check that invalid formats, lengths and packet sizes are rejected.
 The two-attachment R8 pass in the V26 log remains unsupported.
+
+### Malemony V29 — boot and first frame
+
+Compared with [Droidmony 0.3.0](https://github.com/NarYuki/Droidmony/tree/f6add32430e2a1e763bcce0fb020a689d27e2e74),
+Malemony uses a separate Maleoon Vulkan bridge. Droidmony uses Turnip
+or PanVK on supported Adreno and Mali hardware. Its Android display
+handler acknowledges a frame when there is no surface. Malemony now
+keeps references to the most recent completed layer list while detached,
+replaces that list on the next frame and releases it after reattachment
+or VM reset. This keeps buffers alive without blocking guest startup.
+The guest clock also handles fractional refresh ratios and ignores stale
+callbacks. Run `sh tests/surface-recovery.sh` on Linux for the timing,
+buffer reference and mock SurfaceControl checks.
+
+The boot monitor now checks the guest completion property when the
+renderer starts even if no frame has arrived. A reply from a previous
+boot is discarded. When the guest reports completion and successive
+render_service processes fault before any frame, the launcher reports
+the crashes and continues waiting for recovery. The existing full log
+option also works during that wait. In display.log, pending means that
+a detached surface has a retained layer list. Restored means that a
+layer from that list was bound after reattachment.
+
+The V26 archive ending in 1822 reaches DISPLAY when replayed through the
+startup parser. Boot completed, the surface was attached and the host
+received no layers. Earlier archives include runs with dropped layers.
+These are different failure modes. Replaying old logs tests diagnosis
+and cannot verify new firmware rendering.
+
+The graphics startup check now includes vkCmdUpdateBuffer, vkCmdBlitImage
+and vkCmdClearAttachments. Blits handle single-level guest-backed color
+images with nearest or linear filtering. Clears support rectangular
+regions of the active color attachment. The Vulkan suite checks command
+ordering and pixel values. The two-attachment render pass remains unsupported.

@@ -118,3 +118,55 @@ static void readImage(VkCommandBuffer cmd,VkImage src,VkImageLayout,VkBuffer dst
 static void writeImage(VkCommandBuffer cmd,VkBuffer src,VkImage dst,VkImageLayout,u32 n,const VkBufferImageCopy* r){
     regionCopy(cmd,dst,src,n,r,true);
 }
+static void updateBuffer(VkCommandBuffer cmd,VkBuffer handle,VkDeviceSize off,VkDeviceSize size,const void* data){
+    auto c=(Command*)cmd;
+    auto b=(Buffer*)handle;
+    if(!data||!b||!b->data||!(b->usage&VK_BUFFER_USAGE_TRANSFER_DST_BIT)||!size||size>65536||
+       off%4||size%4||off>=b->size||size>b->size-off){c->ctx.recorder.bad=true;return;}
+    auto copy=(u8*)malloc(size);
+    if(!copy){c->ctx.recorder.bad=true;return;}
+    memcpy(copy,data,size);
+    Transfer transfer{b->data+off,copy,u32(size),1};
+    transfer.owned=true;
+    if(!addTransfer(c,transfer))free(copy);
+}
+static void blitImage(VkCommandBuffer cmd,VkImage src,VkImageLayout from,VkImage dst,VkImageLayout to,
+                      u32 n,const VkImageBlit* regions,VkFilter filter){
+    auto c=(Command*)cmd;
+    u32 sw,sh,sp,sb,dw,dh,dp,db;
+    auto a=imageBytes(c,src,VK_IMAGE_USAGE_TRANSFER_SRC_BIT,sw,sh,sp,sb);
+    auto b=imageBytes(c,dst,VK_IMAGE_USAGE_TRANSFER_DST_BIT,dw,dh,dp,db);
+    if(!a||!b||!regions||!n||(filter!=VK_FILTER_NEAREST&&filter!=VK_FILTER_LINEAR)||
+       (from!=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL&&from!=VK_IMAGE_LAYOUT_GENERAL)||
+       (to!=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL&&to!=VK_IMAGE_LAYOUT_GENERAL)){
+        c->ctx.recorder.bad=true;return;
+    }
+    auto fits=[](VkImageSubresourceLayers layer,const VkOffset3D* p,u32 w,u32 h){
+        return layer.aspectMask==VK_IMAGE_ASPECT_COLOR_BIT&&!layer.mipLevel&&!layer.baseArrayLayer&&layer.layerCount==1&&
+            !p[0].z&&p[1].z==1&&p[0].x!=p[1].x&&p[0].y!=p[1].y&&
+            u32(p[0].x)<=w&&u32(p[1].x)<=w&&u32(p[0].y)<=h&&u32(p[1].y)<=h;
+    };
+    auto g=guest(c->device);
+    for(u32 i=0;i<n;i++){
+        const auto& r=regions[i];
+        if(!fits(r.srcSubresource,r.srcOffsets,sw,sh)||!fits(r.dstSubresource,r.dstOffsets,dw,dh)){
+            c->ctx.recorder.bad=true;return;
+        }
+        Transfer transfer{b,a,0,0,dp,sp};
+        transfer.blit={r,sw,sh,sb,db,g->image(src)->format==VK_FORMAT_B8G8R8A8_UNORM,
+            g->image(dst)->format==VK_FORMAT_B8G8R8A8_UNORM,filter==VK_FILTER_LINEAR};
+        if(!addTransfer(c,transfer))return;
+    }
+}
+static void clearAttachments(VkCommandBuffer cmd,u32 count,const VkClearAttachment* a,u32 n,const VkClearRect* rects){
+    auto& x=Context::from(cmd);
+    if(x.state!=Context::Inside||!a||count!=1||!rects||!n||a->aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||
+       a->colorAttachment){x.recorder.bad=true;return;}
+    for(u32 i=0;i<n;i++){
+        auto& r=rects[i];
+        if(r.baseArrayLayer||r.layerCount!=1){x.recorder.bad=true;return;}
+        u32 data[8]={u32(r.rect.offset.x),u32(r.rect.offset.y),r.rect.extent.width,r.rect.extent.height};
+        memcpy(data+4,&a->clearValue.color,16);
+        x.recorder.emit(ClearRect,data,sizeof data);
+    }
+}

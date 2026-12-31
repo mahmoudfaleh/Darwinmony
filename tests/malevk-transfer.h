@@ -31,8 +31,12 @@ static void transfers(VkDevice d,VkQueue q){
     p[0]=0;
     assert(!vkBeginCommandBuffer(commands[1],&begin));
     vkCmdFillBuffer(commands[1],b,0,VK_WHOLE_SIZE,0x12345678);
+    uint32_t patch=0x98765432;
+    vkCmdUpdateBuffer(commands[1],b,4,4,&patch);
+    patch=0;
     assert(!p[0]);
     run(1);
+    assert(p[1]==0x98765432);
     assert(p[0]==0x12345678&&p[262143]==0x12345678);
     VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ic.imageType=VK_IMAGE_TYPE_2D;ic.format=VK_FORMAT_R8G8B8A8_UNORM;
@@ -57,9 +61,22 @@ static void transfers(VkDevice d,VkQueue q){
     VkMemoryBarrier sync{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT};
     vkCmdPipelineBarrier(commands[2],VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&sync,0,nullptr,0,nullptr);
     VkBufferImageCopy region{0,0,0,{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},{0,0,0},{256,256,1}};
+    // Upload a red and a blue pixel, reverse them, and blend their midpoint.
+    p[0]=0xff0000ff;p[1]=0xffff0000;
+    auto small=region;small.imageExtent={2,1,1};
+    vkCmdCopyBufferToImage(commands[2],b,image,VK_IMAGE_LAYOUT_GENERAL,1,&small);
+    VkImageBlit blit{};
+    blit.srcSubresource=blit.dstSubresource=region.imageSubresource;
+    blit.srcOffsets[1]={2,1,1};
+    blit.dstOffsets[0]={2,2,0};blit.dstOffsets[1]={0,3,1};
+    vkCmdBlitImage(commands[2],image,VK_IMAGE_LAYOUT_GENERAL,image,VK_IMAGE_LAYOUT_GENERAL,1,&blit,VK_FILTER_NEAREST);
+    blit.dstOffsets[0]={0,3,0};blit.dstOffsets[1]={1,4,1};
+    vkCmdBlitImage(commands[2],image,VK_IMAGE_LAYOUT_GENERAL,image,VK_IMAGE_LAYOUT_GENERAL,1,&blit,VK_FILTER_LINEAR);
     vkCmdCopyImageToBuffer(commands[2],image,VK_IMAGE_LAYOUT_GENERAL,b,1,&region);
     run(2);
-    assert(p[0]==0xff0080ff&&p[65535]==0xff0080ff&&p[65536]==0x12345678);
+    assert(p[512]==0xffff0000&&p[513]==0xff0000ff&&p[768]==0xff800080);
+    puts("Recorded update, reversed nearest blit and bilinear midpoint passed");
+    assert(p[2]==0xff0080ff&&p[65535]==0xff0080ff&&p[65536]==0x12345678);
     vkDestroyCommandPool(d,pool,nullptr);
     vkDestroyImage(d,image,nullptr);vkFreeMemory(d,pixels,nullptr);
     vkUnmapMemory(d,mem);vkDestroyBuffer(d,b,nullptr);vkFreeMemory(d,mem,nullptr);

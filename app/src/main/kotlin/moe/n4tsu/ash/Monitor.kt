@@ -18,7 +18,7 @@ class Monitor(private val c: Context, private val id: String, private val frames
     @Volatile var overlay = false
     /** Set by the runtime's side: files are being prepared, HarmonyOS runs, it is switching off. */
     @Volatile var phase = Stage.PREPARE
-        set(v) { if (v == Stage.PREPARE || v == Stage.RECOVERY) { since = SystemClock.elapsedRealtime(); took.clear(); done = false; asked = 0; fresh() }; field = v }
+        set(v) { if (v == Stage.PREPARE || v == Stage.RECOVERY) { since = SystemClock.elapsedRealtime(); took.clear(); fresh() }; field = v }
     private var since = SystemClock.elapsedRealtime(); private val took = java.util.concurrent.ConcurrentHashMap<Stage, Long>()
     @Volatile private var done = false; private var asked = 0L; @Volatile private var over = false
 
@@ -31,7 +31,7 @@ class Monitor(private val c: Context, private val id: String, private val frames
 
     // ---- the start, out of the logs it writes ----
     private val kmsg = File(run, "kmsg"); private val mesa = File(root, "data/log/mesa.log"); private var start = Startup(); private var read = 0L; private var mesaFrom = 0L; private var looked = 0L; private val began = System.currentTimeMillis()
-    @Synchronized private fun fresh() { start = Startup(); read = 0; mesaFrom = mesa.length() } // the driver's log goes on over the starts, the kernel's begins anew
+    @Synchronized private fun fresh() { done = false; asked = 0; start = Startup(); read = 0; mesaFrom = mesa.length() } // the driver's log goes on over the starts, the kernel's begins anew
     private fun more(f: File, from: Long): String = try { RandomAccessFile(f, "r").use { r -> val n = r.length(); if (n <= from) "" else { r.seek(from); ByteArray(minOf(n - from, 1L shl 20).toInt()).also { r.readFully(it) }.toString(Charsets.ISO_8859_1) } } } catch (e: IOException) { "" }
     /** Why this start cannot succeed, as soon as the system says so; null as long as it can. */
     @Synchronized fun fault(): Fault? { val now = SystemClock.elapsedRealtime(); if (phase != Stage.INIT || start.completed || start.fault != null || now - looked < 400) return start.fault; looked = now
@@ -42,6 +42,24 @@ class Monitor(private val c: Context, private val id: String, private val frames
     /** The same after init has ended by itself; `code`: 42 and 43 are HarmonyOS' own wish to restart and to switch off. */
     @Synchronized fun over(code: Int): Fault? { while (true) { val t = more(kmsg, read); if (t.isEmpty()) break; read += t.length; start.feed(t) }; start.driver(more(mesa, mesaFrom)); start.over(code, code == 42 || code == 43, listOf("init.log", "rt.log").flatMap { n -> Store.read(File(run, n)).lines().filter { it.isNotBlank() }.takeLast(4) }); return start.fault }
     fun booted() = done
+    fun rendererFailed() = repeatedRendererFault(more(File(run, "rt.log"), 0))
+
+    // A GPU failure can leave the first frame pending after init has finished.
+    @Synchronized private fun queryBoot(now: Long) {
+        if (done || phase != Stage.INIT || now - asked < 5500) return
+        asked = now
+        val attempt = start
+        Thread({
+            try {
+                val ready = Store.shell(c, id, "param get bootevent.boot.completed", 5).text.trim() == "true"
+                synchronized(this@Monitor) {
+                    if (ready && attempt === start && phase == Stage.INIT) done = true
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("msh", "Guest boot status unavailable", e)
+            }
+        }, "boot-status").start()
+    }
     @Synchronized private fun load() = start.load
     /** What was written about the end of this program since the start: the GPU driver's errors if it draws, the reason and the innermost calls. */
     fun report(program: String): List<String> = (if (program == "render_service")
@@ -60,7 +78,8 @@ class Monitor(private val c: Context, private val id: String, private val frames
     private fun displayStatus(stage: Stage) {
         val flags = Main.displayFlags()
         val state = "stage=$stage bootComplete=$done frameSeen=${frames() > 0} asleep=${Main.asleep() != 0}" +
-            " surface=${flags and 1 != 0} received=${flags and 2 != 0} dropped=${flags and 4 != 0} layerRejected=${flags and 8 != 0}"
+            " surface=${flags and 1 != 0} received=${flags and 2 != 0} dropped=${flags and 4 != 0} layerRejected=${flags and 8 != 0}" +
+            " pending=${flags and 16 != 0} restored=${flags and 32 != 0}"
         if (state == lastDisplay) return
         lastDisplay = state
         try {
@@ -77,7 +96,7 @@ class Monitor(private val c: Context, private val id: String, private val frames
         if (stage == Stage.INIT) { // phase INIT stands for "HarmonyOS has been started": how far it is, its programs tell
             fault()
             stage = if (recovery()) Stage.RECOVERY else Stage.of(names, frames() > 0, done)
-            if (!done && frames() > 0 && now - asked > 2500) { asked = now; Thread { if (Store.shell(c, id, "param get bootevent.boot.completed", 5).text.trim() == "true") done = true }.start() }
+            if (!done && (stage == Stage.GRAPHICS || stage == Stage.PICTURE)) queryBoot(now)
         }
         displayStatus(stage)
         Main.unseen(stage.busy); took.putIfAbsent(stage, now - since); val load = if (stage.busy) load() else null; if (!over) Running.tell(c, stage, load)

@@ -78,10 +78,14 @@ static VkResult releaseNative(VkQueue q,u32 n,const VkSemaphore* sem,VkImage ima
     t->acquired=false;
     if(fd)*fd=-1;return VK_SUCCESS;
 }
+#include "malevk-blit.h"
 struct Transfer {
     u8 *dst,*src;
     u32 bytes,rows,dstStride,srcStride,pattern;
+    bool owned=false;
+    Blit blit{};
     void run()const{
+        if(blit.sb){blit.run(src,dst,srcStride,dstStride);return;}
         if(!src){
             for(u32 y=0;y<rows;y++)for(u32 j=0;j<bytes;j+=4)
                 memcpy(dst+y*dstStride+j,&pattern,bytes-j<4?bytes-j:4);
@@ -108,6 +112,8 @@ struct Command {
     Pass *first=nullptr,*last=nullptr;
     u32 saved=0;
     void discard(){
+        for(u32 i=0;i<transferCount;i++)if(transfers[i].owned)free(transfers[i].src);
+        transferCount=0;
         while(first){auto p=first;first=p->next;delete p;}
         last=nullptr;saved=0;
     }

@@ -36,3 +36,17 @@ data class State(val stage: Stage = Stage.OFF, val since: Long = 0, val took: Ma
         }
     }
 }
+
+/** A signal can be logged twice by the guest and the runtime for one crash. */
+fun repeatedRendererFault(log: String): Boolean {
+    var running = false
+    var failed = 0
+    for (line in log.lineSequence()) {
+        if (line.startsWith("render_service entered guest runtime")) running = true
+        if (running && line.startsWith("render_service SIGSEGV code=")) {
+            running = false
+            if (++failed >= 2) return true
+        }
+    }
+    return false
+}

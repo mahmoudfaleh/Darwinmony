@@ -379,6 +379,10 @@ int main(){
         rp.clearValueCount=1;rp.pClearValues=&color;
         beginPass(cb,&rp,VK_SUBPASS_CONTENTS_INLINE);
         mesh.draw(cb);
+        VkClearAttachment red{};red.aspectMask=VK_IMAGE_ASPECT_COLOR_BIT;red.clearValue=color;
+        VkClearRect area{{{110,30},{32,32}},0,1};
+        auto clearRect=(PFN_vkCmdClearAttachments)guestGetDeviceProcAddr(d,"vkCmdClearAttachments");
+        assert(clearRect);clearRect(cb,1,&red,1,&area);
         Context::endPass(cb);
         rp.renderArea={{32,32},{64,64}};
         beginPass(cb,&rp,VK_SUBPASS_CONTENTS_INLINE);
@@ -405,6 +409,8 @@ int main(){
         render.join();
         void* pixels=nullptr;assert(!map(d,mem,0,req.size,0,&pixels));
         auto bytes=(u8*)pixels;
+        auto redOffset=format==VK_FORMAT_B8G8R8A8_UNORM?2:0;
+        assert(bytes[(40*256+128)*(format==VK_FORMAT_R8_UNORM?1:4)+redOffset]==255);
         if(format==VK_FORMAT_R8_UNORM)assert(bytes[64*256+64]==255&&bytes[64*256+192]==0);
         else{
             assert(!memcmp(bytes+4*(64*256+64),format==VK_FORMAT_B8G8R8A8_UNORM?"\0\0\xff\xff":"\xff\0\0\xff",4));

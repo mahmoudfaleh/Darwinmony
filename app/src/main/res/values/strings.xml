@@ -336,6 +336,7 @@
     <string name="preparing_files">Preparing files</string>
     <string name="starting_init">Starting init</string>
     <string name="starting_services">Starting services</string>
+    <string name="renderer_restarting">HarmonyOS booted · The renderer crashed repeatedly. Save all logs from Logs.</string>
     <string name="waiting_first_frame">HarmonyOS booted · Waiting for the first frame</string>
     <string name="starting_graphics">Starting the GPU</string>
     <string name="first_picture">First picture</string>

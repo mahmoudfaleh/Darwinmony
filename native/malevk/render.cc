@@ -525,6 +525,13 @@ struct Renderer : PipelineState {
                 if(active->geometry.indices)vkCmdBindIndexBuffer(cmd,active->mesh,active->geometry.vertices,VK_INDEX_TYPE_UINT32);
                 if(active->textures[0].setCount)vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,active->layout,0,active->textures[0].setCount,active->textures[0].sets,0,nullptr);
                 break;
+            case ClearRect:{
+                VkClearAttachment color{};color.aspectMask=VK_IMAGE_ASPECT_COLOR_BIT;
+                memcpy(&color.clearValue.color,d+4,16);
+                VkClearRect rect{{{int(d[0]),int(d[1])},{d[2],d[3]}},0,1};
+                vkCmdClearAttachments(cmd,1,&color,1,&rect);
+                break;
+            }
             case FloatViewport:{
                 VkViewport vp{};
                 static_assert(sizeof vp==6*sizeof(float));
