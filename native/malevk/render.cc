@@ -80,7 +80,7 @@ struct Renderer : PipelineState {
     VkImage image{};
     VkDeviceMemory mem{};
     VkImageView view{};
-    VkRenderPass pass{};
+    VkRenderPass pass{},loadPass{};
     VkFramebuffer fb{};
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
@@ -93,6 +93,7 @@ struct Renderer : PipelineState {
             for(u32 i=0;i<MaxPrograms;i++)slot(i).releasePipeline(dev);
 
             vkDestroyFramebuffer(dev,fb,nullptr);
+            vkDestroyRenderPass(dev,loadPass,nullptr);
             vkDestroyRenderPass(dev,pass,nullptr);
             vkDestroyImageView(dev,view,nullptr);
             vkDestroyImage(dev,image,nullptr);
@@ -191,6 +192,8 @@ struct Renderer : PipelineState {
         VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
         rp.attachmentCount=rp.subpassCount=1; rp.pAttachments=&att; rp.pSubpasses=&sub;
         CHECK(vkCreateRenderPass(dev,&rp,nullptr,&pass));
+        att.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;att.initialLayout=VK_IMAGE_LAYOUT_GENERAL;
+        CHECK(vkCreateRenderPass(dev,&rp,nullptr,&loadPass));
         VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,nullptr,0,pass,1,&view,w,h,1};
         CHECK(vkCreateFramebuffer(dev,&fi,nullptr,&fb));
         CHECK(makePipeline());
@@ -296,7 +299,18 @@ struct Renderer : PipelineState {
                 VkClearValue clear{};
                 memcpy(&clear,d,16);
                 VkRenderPassBeginInfo r{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-                r.renderPass=pass; r.framebuffer=fb; r.renderArea.extent={w,h};
+#ifdef __ANDROID__
+                if(d[4]){
+                    VkImageMemoryBarrier acquire{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+                    acquire.oldLayout=acquire.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+                    acquire.srcQueueFamilyIndex=VK_QUEUE_FAMILY_FOREIGN_EXT;acquire.dstQueueFamilyIndex=family;
+                    acquire.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                    acquire.image=image;acquire.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+                    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                        0,0,nullptr,0,nullptr,1,&acquire);
+                }
+#endif
+                r.renderPass=d[4]?loadPass:pass; r.framebuffer=fb; r.renderArea.extent={w,h};
                 r.clearValueCount=1; r.pClearValues=&clear;
                 vkCmdBeginRenderPass(cmd,&r,VK_SUBPASS_CONTENTS_INLINE); break;
             }

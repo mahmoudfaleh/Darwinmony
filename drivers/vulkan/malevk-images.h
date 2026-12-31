@@ -1,8 +1,18 @@
 // Linear RGBA8 staging images. The host snapshots bound ranges at upload.
 static VkResult makeImage(VkDevice d,const VkImageCreateInfo* ci,const VkAllocationCallbacks* cb,VkImage* out){
-    if(ci&&ci->pNext&&out&&!cb)return wsi::nativeImage(ci,out);
-    if(!ci||!out||cb||ci->pNext||ci->flags||ci->sType!=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO||
-       ci->imageType!=VK_IMAGE_TYPE_2D||ci->format!=VK_FORMAT_R8G8B8A8_UNORM||
+    bool imported=false;
+    if(ci&&ci->pNext&&out&&!cb){
+        if(!wsi::sampleUsage(ci->usage))return wsi::nativeImage(ci,out);
+        for(auto p=(const VkBaseInStructure*)ci->pNext;p;p=p->pNext){
+            if(p->sType==VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO)
+                imported=((const VkExternalMemoryImageCreateInfo*)p)->handleTypes==VK_EXTERNAL_MEMORY_HANDLE_TYPE_OH_NATIVE_BUFFER_BIT_OHOS;
+            else if(p->sType!=VK_STRUCTURE_TYPE_EXTERNAL_FORMAT_OHOS||((const VkExternalFormatOHOS*)p)->externalFormat)
+                return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        }
+        if(!imported||ci->tiling!=VK_IMAGE_TILING_OPTIMAL||ci->format==VK_FORMAT_R8_UNORM)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    }
+    if(!ci||!out||cb||ci->flags||ci->sType!=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO||
+       ci->imageType!=VK_IMAGE_TYPE_2D||!wsi::storageFormat(ci->format)||
        ci->samples!=VK_SAMPLE_COUNT_1_BIT||ci->sharingMode!=VK_SHARING_MODE_EXCLUSIVE||
        ci->mipLevels!=1||ci->arrayLayers!=1||ci->extent.depth!=1||
        !ci->extent.width||!ci->extent.height||!ci->usage)return VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -15,7 +25,7 @@ static VkResult makeImage(VkDevice d,const VkImageCreateInfo* ci,const VkAllocat
        ((ci->usage&VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)&&(linear||!wsi::colorUsage(ci->usage))))return VK_ERROR_FORMAT_NOT_SUPPORTED;
     auto g=guest(d);
     for(auto& i:g->images)if(!i.token){
-        i={++g->serial,0,0,ci->extent.width,ci->extent.height,ci->usage};
+        i={++g->serial,0,0,ci->extent.width,ci->extent.height,ci->usage,ci->format,imported};
         *out=VkImage(i.token);
         return VK_SUCCESS;
     }
@@ -49,7 +59,7 @@ void VKAPI_CALL subresource(VkDevice d,VkImage handle,const VkImageSubresource* 
     *out={};
     auto i=guest(d)->image(handle);
     if(i&&sub&&sub->aspectMask==VK_IMAGE_ASPECT_COLOR_BIT&&!sub->mipLevel&&!sub->arrayLayer)
-        *out={0,i->bytes(),i->w*4,0,0};
+        *out={0,i->bytes(),i->w*i->bpp(),0,0};
 }
 VkResult VKAPI_CALL bindImage(VkDevice d,VkImage handle,VkDeviceMemory mem,VkDeviceSize offset){
     auto g=guest(d);
@@ -58,11 +68,23 @@ VkResult VKAPI_CALL bindImage(VkDevice d,VkImage handle,VkDeviceMemory mem,VkDev
         auto t=(wsi::Target*)handle;
         if(!t->external||offset||t->fd>=0)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
         for(auto& m:g->imports)if(m.token&&m.token==u64(mem)){
-            if((m.dedicated&&m.dedicated!=handle)||t->w!=m.width||t->h!=m.height)
+            if(m.format!=VK_FORMAT_R8G8B8A8_UNORM||(m.dedicated&&m.dedicated!=handle)||t->w!=m.width||t->h!=m.height)
                 return VK_ERROR_INVALID_EXTERNAL_HANDLE;
             t->fd=fcntl(m.fd,F_DUPFD_CLOEXEC,0);
             if(t->fd<0)return VK_ERROR_OUT_OF_HOST_MEMORY;
             t->acquired=true;m.dedicated=handle;
+            return VK_SUCCESS;
+        }
+        return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+    }
+    if(i&&i->imported){
+        for(auto& m:g->imports)if(m.token&&m.token==u64(mem)){
+            if(offset||i->memory||m.mapping||(m.dedicated&&m.dedicated!=handle)||
+               m.width!=i->w||m.height!=i->h||m.format!=i->format)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+            int prot=PROT_READ|((i->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)?PROT_WRITE:0);
+            void* data=mmap(nullptr,m.length,prot,MAP_SHARED,m.fd,0);
+            if(data==MAP_FAILED)return VK_ERROR_MEMORY_MAP_FAILED;
+            m.mapping=data;m.dedicated=handle;i->memory=m.token;
             return VK_SUCCESS;
         }
         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
@@ -88,7 +110,7 @@ VkResult VKAPI_CALL uploadImages(VkDevice d,VkShaderModule vs,VkShaderModule fs,
     memcpy(packet.data+v->size/4,f->data,f->size);
     for(u32 j=0;j<count;j++){
         auto i=g->image(handles[j]);
-        if(!i||i->w>MaxEdge||i->h>MaxEdge)return VK_ERROR_FEATURE_NOT_PRESENT;
+        if(!i||i->format!=VK_FORMAT_R8G8B8A8_UNORM||i->w>MaxEdge||i->h>MaxEdge)return VK_ERROR_FEATURE_NOT_PRESENT;
         auto m=g->find(g->memory,i->memory);
         if(!m)return VK_ERROR_FEATURE_NOT_PRESENT;
         if(j&&(packet.width!=i->w||packet.height!=i->h))return VK_ERROR_FEATURE_NOT_PRESENT;

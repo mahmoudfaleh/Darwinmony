@@ -23,17 +23,32 @@ struct Slot {
 #include "malevk-external.h"
 struct Guest {
     Context context;
-    NativeMemory imports[16];
+    NativeMemory imports[128];
     Session session;
 
     struct Image {
         u64 token,memory;
         u32 offset,w,h,usage;
-        u32 bytes()const{return w*h*4;}
-    } images[16]{};
+        VkFormat format;
+        bool imported;
+        u32 bpp()const{return format==VK_FORMAT_R8_UNORM?1:4;}
+        u32 bytes()const{return w*h*bpp();}
+    } images[256]{};
     Image* image(VkImage h){
         for(auto& i:images)if(h&&i.token==u64(h))return &i;
         return nullptr;
+    }
+    u8* pixels(Image* i,u32& pitch){
+        if(i->imported){
+            for(auto& m:imports)if(m.token&&m.token==i->memory){
+                pitch=m.stride;
+                return (u8*)m.mapping;
+            }
+            return nullptr;
+        }
+        auto m=find(memory,i->memory);
+        pitch=i->w*i->bpp();
+        return m?(u8*)m->data+i->offset:nullptr;
     }
     Slot memory[HeapSlots],modules[8];
     u64 serial=0;
@@ -83,7 +98,7 @@ static VkResult importMemory(VkDevice d,const VkMemoryAllocateInfo* info,VkDevic
         if(!m.api.handle&&!m.api.open())return VK_ERROR_INVALID_EXTERNAL_HANDLE;
         auto h=m.api.handle(b);
         if(info->allocationSize!=allocationBytes(h)||m.api.retain(b))return VK_ERROR_INVALID_EXTERNAL_HANDLE;
-        m.buffer=b;m.dedicated=image;m.width=h->width;m.height=h->height;
+        m.buffer=b;m.dedicated=image;m.width=h->width;m.height=h->height;m.stride=h->stride;m.format=nativeFormat(h->format);m.length=h->size;
         m.fd=fcntl(h->fd,F_DUPFD_CLOEXEC,0);
         if(m.fd<0){m.reset();return VK_ERROR_OUT_OF_HOST_MEMORY;}
         m.token=++g->serial;*out=VkDeviceMemory(m.token);return VK_SUCCESS;

@@ -77,7 +77,7 @@ static void VKAPI_CALL formats(VkPhysicalDevice,VkFormat format,VkFormatProperti
     *p={};
     if(format==VK_FORMAT_R32G32_SFLOAT||format==VK_FORMAT_R32G32B32_SFLOAT||
        format==VK_FORMAT_R32G32B32A32_SFLOAT)p->bufferFeatures=VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
-    if(format==VK_FORMAT_R8G8B8A8_UNORM){
+    if(wsi::storageFormat(format)){
         p->linearTilingFeatures=VK_FORMAT_FEATURE_TRANSFER_SRC_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
         p->optimalTilingFeatures=p->linearTilingFeatures|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
     }
@@ -89,7 +89,7 @@ static VkResult VKAPI_CALL image(VkPhysicalDevice,VkFormat f,VkImageType t,VkIma
         *p={{16384,16384,1},1,1,VK_SAMPLE_COUNT_1_BIT,1ull<<30};
         return VK_SUCCESS;
     }
-    if(f!=VK_FORMAT_R8G8B8A8_UNORM||t!=VK_IMAGE_TYPE_2D||(tiling!=VK_IMAGE_TILING_LINEAR&&tiling!=VK_IMAGE_TILING_OPTIMAL)||
+    if(!wsi::storageFormat(f)||t!=VK_IMAGE_TYPE_2D||(tiling!=VK_IMAGE_TILING_LINEAR&&tiling!=VK_IMAGE_TILING_OPTIMAL)||
        !usage||(usage&~wsi::rgbaUsage)||flags||
        ((usage&VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)&&(tiling!=VK_IMAGE_TILING_OPTIMAL||!wsi::colorUsage(usage))))return VK_ERROR_FORMAT_NOT_SUPPORTED;
     u32 limit=wsi::storageEdge(tiling,usage);
@@ -143,7 +143,7 @@ static VkResult image2(VkPhysicalDevice d,const VkPhysicalDeviceImageFormatInfo2
         auto e=(const VkPhysicalDeviceExternalImageFormatInfo*)i->pNext;
         if(e->sType!=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO||e->pNext||
            e->handleType!=VK_EXTERNAL_MEMORY_HANDLE_TYPE_OH_NATIVE_BUFFER_BIT_OHOS||
-           !wsi::colorUsage(i->usage)||i->tiling!=VK_IMAGE_TILING_OPTIMAL)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+           !(wsi::colorUsage(i->usage)||(wsi::sampleUsage(i->usage)&&i->format!=VK_FORMAT_R8_UNORM))||i->tiling!=VK_IMAGE_TILING_OPTIMAL)return VK_ERROR_FORMAT_NOT_SUPPORTED;
         for(auto q=(VkBaseOutStructure*)p->pNext;q;q=q->pNext){
             if(q->sType==VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES)
                 ((VkExternalImageFormatProperties*)q)->externalMemoryProperties={
@@ -153,7 +153,7 @@ static VkResult image2(VkPhysicalDevice d,const VkPhysicalDeviceImageFormatInfo2
         }
     }
     // Imported buffers do not use the guest heap.
-    return image(d,i->format,i->type,i->tiling,i->pNext?VkImageUsageFlags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT):i->usage,i->flags,&p->imageFormatProperties);
+    return image(d,i->format,i->type,i->tiling,i->pNext&&wsi::colorUsage(i->usage)?VkImageUsageFlags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT):i->usage,i->flags,&p->imageFormatProperties);
 }
 static void sparse2(VkPhysicalDevice,const VkPhysicalDeviceSparseImageFormatInfo2*,u32* n,VkSparseImageFormatProperties2*){*n=0;}
 static VkResult VKAPI_CALL createDevice(VkPhysicalDevice handle,const VkDeviceCreateInfo* ci,

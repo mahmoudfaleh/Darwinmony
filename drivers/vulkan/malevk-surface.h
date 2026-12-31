@@ -116,6 +116,28 @@ struct Program {
     bool dynamicView,dynamicClip;
 };
 struct Buffer {u32 size,usage;u8* data;};
+// Pack row-padded OHOS sources into the fixed-size RGBA sampler payload.
+// Oversize sources use nearest-neighbour reduction for this inline transport.
+namespace {
+struct TextureSource {
+    const u8* base{};
+    u32 pitch{};
+    Guest::Image* image{};
+    void pack(u8* dst,u32 w,u32 h)const{
+        for(u32 y=0;y<h;y++){
+            auto row=base+(y*image->h/h)*pitch;
+            for(u32 x=0;x<w;x++,dst+=4){
+                auto p=row+(x*image->w/w)*image->bpp();
+                if(image->format==VK_FORMAT_R8_UNORM){
+                    dst[0]=p[0];dst[1]=dst[2]=0;dst[3]=255;
+                }else if(image->format==VK_FORMAT_B8G8R8A8_UNORM){
+                    dst[0]=p[2];dst[1]=p[1];dst[2]=p[0];dst[3]=p[3];
+                }else memcpy(dst,p,4);
+            }
+        }
+    }
+};
+}
 struct DrawState {
     Program* program;
     Set* sets[4];
@@ -129,7 +151,7 @@ struct DrawState {
         auto geo=p->geo;
         if(geo.components)geo.vertices=vertexBytes;
         if(indexed)geo.indices=count*4;
-        const void* sources[2]{};
+        TextureSource sources[2]{};
         for(u32 i=0;i<p->layout.count;i++){
             auto& layout=p->layout.sets[i];
             if(!layout.count)continue;
@@ -138,10 +160,11 @@ struct DrawState {
             for(u32 j=0;j<layout.count;j++){
                 auto image=guest(p->device)->image(set->images[j]);
                 if(!image||geo.samples>=2)return VK_ERROR_FEATURE_NOT_PRESENT;
-                auto m=guest(p->device)->find(guest(p->device)->memory,image->memory);
-                if(!m)return VK_ERROR_FEATURE_NOT_PRESENT;
-                sources[geo.samples]=(u8*)m->data+image->offset;
-                geo.images[geo.samples++]={i,layout.bindings[j],image->w,image->h};
+                auto& src=sources[geo.samples];
+                src.image=image;src.base=guest(p->device)->pixels(image,src.pitch);
+                if(!src.base)return VK_ERROR_FEATURE_NOT_PRESENT;
+                geo.images[geo.samples++]={i,layout.bindings[j],
+                    image->w>MaxEdge?MaxEdge:image->w,image->h>MaxEdge?MaxEdge:image->h};
             }
         }
         if(!geo.valid()||sizeof(geo)+geo.vertices+geo.indices+geo.imageBytes()>2*MaxPixels*4)return VK_ERROR_FEATURE_NOT_PRESENT;
@@ -161,7 +184,7 @@ struct DrawState {
         ptr+=geo.vertices+geo.indices;
         for(u32 i=0;i<geo.samples;i++){
             auto n=geo.images[i].w*geo.images[i].h*4;
-            memcpy(ptr,sources[i],n);ptr+=n;
+            sources[i].pack(ptr,geo.images[i].w,geo.images[i].h);ptr+=n;
         }
         auto bytes=packet->bytes();
         ssize_t n;
@@ -180,7 +203,7 @@ struct Target {
     bool acquired=false,external=false;
     VkResult render(malevk::Recorder& rec,const DrawState* draws,u32 count){
         if(external&&fd<0)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
-        if(!acquired)return VK_ERROR_OUT_OF_DATE_KHR;
+        if(!external&&!acquired)return VK_ERROR_OUT_OF_DATE_KHR;
         if(fd<0)return VK_SUCCESS; // Headless presentation discards pixels.
         malevk::Session session;
         auto r=session.open(fd);
@@ -191,6 +214,10 @@ struct Target {
         }
         r=rec.submit(session.s);
         if(r)trace("error: queue submission");
+        else {
+            static bool submitted;
+            if(!__atomic_exchange_n(&submitted,true,__ATOMIC_RELAXED))trace("host render completed");
+        }
         return r;
     }
 };

@@ -28,19 +28,31 @@ struct NativeAPI {
 struct NativeMemory {
     u64 token{};
     int fd=-1;
-    u32 width{},height{};
+    u32 width{},height{},stride{};
+    VkFormat format{};
+    void* mapping{};
+    size_t length{};
     VkImage dedicated{};
     OH_NativeBuffer* buffer{};
     NativeAPI api;
     void reset(){
+        if(mapping)munmap(mapping,length);
+        mapping=nullptr;length=0;
         if(fd>=0)close(fd);
         if(buffer)api.release(buffer);
         buffer=nullptr;fd=-1;token=0;dedicated={};
     }
     ~NativeMemory(){reset();}
 };
+static VkFormat nativeFormat(int f){
+    switch(f){
+        case 11:case 12:return VK_FORMAT_R8G8B8A8_UNORM;
+        case 19:case 20:return VK_FORMAT_B8G8R8A8_UNORM;
+        default:return VK_FORMAT_UNDEFINED;
+    }
+}
 static bool rgbaHandle(const BufferHandle* h){
-    return h&&h->fd>=0&&h->format==12&&h->width>0&&h->width<=16384&&
+    return h&&h->fd>=0&&nativeFormat(h->format)!=VK_FORMAT_UNDEFINED&&h->width>0&&h->width<=16384&&
         h->height>0&&h->height<=16384&&h->stride>=4*h->width&&h->size>0&&
         u64(h->stride)*h->height<=u64(h->size);
 }
@@ -56,13 +68,25 @@ static VkResult nativeProperties(VkDevice,const OH_NativeBuffer* b,VkNativeBuffe
     if(!b||!out||!api.open())return VK_ERROR_INVALID_EXTERNAL_HANDLE;
     auto h=api.handle(b);
     auto size=allocationBytes(h);
-    if(!size)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+    if(!size){
+#ifdef MALEVK_GUEST_LOG
+        static u32 failures;
+        if(h&&__atomic_fetch_add(&failures,1,__ATOMIC_RELAXED)<3){
+            char detail[96];
+            snprintf(detail,sizeof detail,"%ux%u_format%u_stride%u_size%u",unsigned(h->width),unsigned(h->height),
+                unsigned(h->format),unsigned(h->stride),unsigned(h->size));
+            wsi::trace("unsupported buffer",detail);
+        }
+#endif
+        return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+    }
     out->allocationSize=size;out->memoryTypeBits=1;
     for(auto p=(VkBaseOutStructure*)out->pNext;p;p=p->pNext){
         if(p->sType!=VK_STRUCTURE_TYPE_NATIVE_BUFFER_FORMAT_PROPERTIES_OHOS)continue;
         auto f=(VkNativeBufferFormatPropertiesOHOS*)p;
-        f->format=VK_FORMAT_R8G8B8A8_UNORM;f->externalFormat=0;
-        f->formatFeatures=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
+        f->format=nativeFormat(h->format);f->externalFormat=0;
+        f->formatFeatures=VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_TRANSFER_SRC_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+        if(h->format==12)f->formatFeatures|=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
         f->samplerYcbcrConversionComponents={};
         f->suggestedYcbcrModel=VK_SAMPLER_YCBCR_MODEL_CONVERSION_RGB_IDENTITY;
         f->suggestedYcbcrRange=VK_SAMPLER_YCBCR_RANGE_ITU_FULL;

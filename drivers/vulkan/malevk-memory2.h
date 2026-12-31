@@ -8,7 +8,8 @@ static void dedicatedFlags(VkMemoryRequirements2* out,bool required){
 }
 static void imageRequirements2(VkDevice d,const VkImageMemoryRequirementsInfo2* info,VkMemoryRequirements2* out){
     requirements(d,info->image,&out->memoryRequirements);
-    dedicatedFlags(out,!guest(d)->image(info->image));
+    auto i=guest(d)->image(info->image);
+    dedicatedFlags(out,!i||i->imported);
 }
 static void bufferRequirements2(VkDevice d,const VkBufferMemoryRequirementsInfo2* info,VkMemoryRequirements2* out){
     wsi::bufferRequirements(d,info->buffer,&out->memoryRequirements);

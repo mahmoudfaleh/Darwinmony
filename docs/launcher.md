@@ -189,3 +189,23 @@ The guest trace records a few creation results per process. For example,
 fmt37_use151 identifies the RGBA request and err11 indicates
 VK_ERROR_FORMAT_NOT_SUPPORTED. The next field gives the first extension
 structure type, or zero for an empty chain.
+
+### V21 imported textures and frame reuse
+
+READY confirms Android accepted a layer. It cannot confirm that the
+guest rendered visible content. The V20 MatePad trace showed successful
+1840 × 2800 target binding alongside failed usage-7 texture imports.
+
+V21 maps linear OHOS RGBA/BGRA sources using the allocator row stride,
+keeps their native reference through memory release and converts samples
+to RGBA. The inline transport reduces each dimension above 128 to 128
+with nearest-neighbor sampling. This can soften text and fine graphics.
+R8 masks have single-byte storage and transfers. General offscreen
+rendering, input attachment shaders and multi-attachment passes are
+still unsupported.
+
+The single-color pass supports LOAD, CLEAR and DONT_CARE. A synchronous
+external target remains bound between release calls. Window swapchain
+images still require acquisition. In malemony.log, host render completed
+means a rendered batch was acknowledged, while render pass and
+unsupported buffer entries describe requests for further diagnosis.

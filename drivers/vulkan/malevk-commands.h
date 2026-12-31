@@ -8,8 +8,15 @@ constexpr u32 rgbaUsage=VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_
 static bool colorUsage(u32 usage){
     return (usage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)&&!(usage&~rgbaUsage);
 }
+static bool sampleUsage(u32 usage){
+    return (usage&VK_IMAGE_USAGE_SAMPLED_BIT)&&!(usage&~(VK_IMAGE_USAGE_SAMPLED_BIT|
+        VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT));
+}
+static bool storageFormat(VkFormat f){
+    return f==VK_FORMAT_R8G8B8A8_UNORM||f==VK_FORMAT_B8G8R8A8_UNORM||f==VK_FORMAT_R8_UNORM;
+}
 static u32 storageEdge(VkImageTiling tiling,u32 usage){
-    if(tiling==VK_IMAGE_TILING_OPTIMAL&&colorUsage(usage))return 4096;
+    if(tiling==VK_IMAGE_TILING_OPTIMAL&&(colorUsage(usage)||sampleUsage(usage)))return 4096;
     return (usage&VK_IMAGE_USAGE_SAMPLED_BIT)?malevk::MaxEdge:1024;
 }
 struct NativeInfo {VkStructureType type;const void* next;BufferHandle* handle;};
@@ -53,20 +60,24 @@ static VkResult acquireNative(VkDevice d,VkImage image,int fd,VkSemaphore sem,Vk
     auto r=waitFd(fd);
     if(r)return r;
     auto t=(Target*)image;
-    if(!t||guest(d)->image(image)||t->acquired)return VK_ERROR_OUT_OF_DATE_KHR;
+    if(!t||guest(d)->image(image)||(t->external?t->fd<0:t->acquired))return VK_ERROR_OUT_OF_DATE_KHR;
     t->acquired=true;signal(sem,f);return VK_SUCCESS;
 }
 static VkResult releaseNative(VkQueue q,u32 n,const VkSemaphore* sem,VkImage image,int* fd){
     auto t=(Target*)image;
-    if(!t||((Guest*)((Context::Queue*)q)->owner)->image(image)||!t->acquired||!consume(n,sem))return VK_ERROR_OUT_OF_DATE_KHR;
-    t->acquired=false;if(fd)*fd=-1;return VK_SUCCESS;
+    if(!t||((Guest*)((Context::Queue*)q)->owner)->image(image)||(!t->acquired&&!(t->external&&t->fd>=0))||!consume(n,sem))return VK_ERROR_OUT_OF_DATE_KHR;
+    // External buffers stay bound across OHOS frames. Only a window image
+    // requires an explicit acquire before the next synchronous submission.
+    t->acquired=false;
+    if(fd)*fd=-1;return VK_SUCCESS;
 }
 struct Transfer {
     u8 *dst,*src;
     u32 bytes,rows,dstStride,srcStride,pattern;
     void run()const{
         if(!src){
-            for(u32 j=0;j<bytes;j+=4)memcpy(dst+j,&pattern,4);
+            for(u32 y=0;y<rows;y++)for(u32 j=0;j<bytes;j+=4)
+                memcpy(dst+y*dstStride+j,&pattern,bytes-j<4?bytes-j:4);
         }else for(u32 j=0;j<rows;j++)memmove(dst+j*dstStride,src+j*srcStride,bytes);
     }
 };
@@ -129,24 +140,40 @@ static VkResult resetPool(VkDevice,VkCommandPool handle,VkCommandPoolResetFlags)
 static VkResult view(VkDevice d,const VkImageViewCreateInfo* ci,const VkAllocationCallbacks* cb,VkImageView* out){
     auto r=ci->subresourceRange;
     if(cb||ci->flags||ci->pNext||ci->viewType!=VK_IMAGE_VIEW_TYPE_2D||
-       ci->format!=VK_FORMAT_R8G8B8A8_UNORM||!ci->image||
+       !storageFormat(ci->format)||!ci->image||
        r.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||r.baseMipLevel||r.baseArrayLayer||
-       r.levelCount!=1||r.layerCount!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
+       (r.levelCount!=1&&r.levelCount!=VK_REMAINING_MIP_LEVELS)||(r.layerCount!=1&&r.layerCount!=VK_REMAINING_ARRAY_LAYERS))return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto local=guest(d)->image(ci->image);
+    if(ci->format!=(local?local->format:VK_FORMAT_R8G8B8A8_UNORM))return VK_ERROR_FORMAT_NOT_SUPPORTED;
     *out=VkImageView(ci->image);return VK_SUCCESS;
 }
 static void destroyView(VkDevice,VkImageView,const VkAllocationCallbacks*){}
 static VkResult pass(VkDevice,const VkRenderPassCreateInfo* ci,const VkAllocationCallbacks* cb,VkRenderPass* out){
+#ifdef MALEVK_GUEST_LOG
+    static u32 probes;
+    if(__atomic_fetch_add(&probes,1,__ATOMIC_RELAXED)<4&&ci->attachmentCount&&ci->pAttachments&&ci->subpassCount&&ci->pSubpasses){
+        char detail[96];
+        auto& a=ci->pAttachments[0];auto& sub=ci->pSubpasses[0];
+        snprintf(detail,sizeof detail,"attachments%u_fmt%u_samples%u_load%u_store%u_inputs%u_depth%u_subpasses%u",
+            ci->attachmentCount,unsigned(a.format),unsigned(a.samples),unsigned(a.loadOp),unsigned(a.storeOp),
+            sub.inputAttachmentCount,unsigned(sub.pDepthStencilAttachment!=nullptr),ci->subpassCount);
+        trace("render pass",detail);
+    }
+#endif
     if(cb||ci->flags||ci->pNext||ci->attachmentCount!=1||ci->subpassCount!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
     if(!ci->pAttachments||!ci->pSubpasses)return VK_ERROR_FEATURE_NOT_PRESENT;
     auto& a=*ci->pAttachments;auto& s=*ci->pSubpasses;
     if(a.format!=VK_FORMAT_R8G8B8A8_UNORM||a.samples!=VK_SAMPLE_COUNT_1_BIT||
-       a.loadOp!=VK_ATTACHMENT_LOAD_OP_CLEAR||a.storeOp!=VK_ATTACHMENT_STORE_OP_STORE||
+       (a.loadOp!=VK_ATTACHMENT_LOAD_OP_CLEAR&&a.loadOp!=VK_ATTACHMENT_LOAD_OP_LOAD&&a.loadOp!=VK_ATTACHMENT_LOAD_OP_DONT_CARE)||
+       (a.storeOp!=VK_ATTACHMENT_STORE_OP_STORE&&a.storeOp!=VK_ATTACHMENT_STORE_OP_DONT_CARE)||
        s.pipelineBindPoint!=VK_PIPELINE_BIND_POINT_GRAPHICS||s.colorAttachmentCount!=1||
        !s.pColorAttachments||s.pColorAttachments->attachment||s.inputAttachmentCount||s.pDepthStencilAttachment||
        s.pResolveAttachments||s.preserveAttachmentCount)return VK_ERROR_FEATURE_NOT_PRESENT;
-    *out=VkRenderPass(new u32(1));return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
+    // All supported passes have the same compatibility class.
+    *out=a.loadOp==VK_ATTACHMENT_LOAD_OP_LOAD?VkRenderPass(2):a.loadOp==VK_ATTACHMENT_LOAD_OP_CLEAR?VkRenderPass(1):VkRenderPass(3);
+    return VK_SUCCESS;
 }
-static void destroyPass(VkDevice,VkRenderPass p,const VkAllocationCallbacks*){delete (u32*)p;}
+static void destroyPass(VkDevice,VkRenderPass p,const VkAllocationCallbacks*){}
 static void granularity(VkDevice,VkRenderPass,VkExtent2D* out){*out={1,1};}
 static VkResult framebuffer(VkDevice d,const VkFramebufferCreateInfo* ci,const VkAllocationCallbacks* cb,VkFramebuffer* out){
     if(cb||ci->pNext||ci->flags||ci->attachmentCount!=1||ci->layers!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
@@ -164,7 +191,12 @@ static void beginPass(VkCommandBuffer handle,const VkRenderPassBeginInfo* info,V
     c->target=(Target*)info->framebuffer;
     x.w=c->target->w;x.h=c->target->h;
     auto ci=*info;ci.framebuffer=VkFramebuffer(&x);ci.renderPass=VkRenderPass(&x);
+    VkClearValue empty{};
+    if(info->renderPass==VkRenderPass(2)||info->renderPass==VkRenderPass(3)){
+        ci.clearValueCount=1;ci.pClearValues=&empty;
+    }
     Context::beginPass(handle,&ci,mode);
+    if(!x.recorder.bad&&info->renderPass==VkRenderPass(2))x.recorder.b.ops[0].data[4]=1;
 }
 static VkResult submit(VkQueue queue,u32 n,const VkSubmitInfo* batches,VkFence fence){
     if(((Context::Queue*)queue)->owner->socket>=0)return Context::submit(queue,n,batches,fence);

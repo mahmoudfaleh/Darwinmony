@@ -37,19 +37,17 @@ static void copyBuffer(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u32 n,const
         if(!addTransfer(c,{b->data+r.dstOffset,a->data+r.srcOffset,u32(r.size),1}))return;
     }
 }
-static u8* imageBytes(Command* c,VkImage image,u32 usage,u32& w,u32& h){
+static u8* imageBytes(Command* c,VkImage image,u32 usage,u32& w,u32& h,u32& pitch,u32& bpp){
     auto g=guest(c->device);
     auto i=g->image(image);
     if(!i||!(i->usage&usage))return nullptr;
-    auto m=g->find(g->memory,i->memory);
-    if(!m)return nullptr;
-    w=i->w;h=i->h;
-    return (u8*)m->data+i->offset;
+    w=i->w;h=i->h;bpp=i->bpp();
+    return g->pixels(i,pitch);
 }
 static void clearImage(VkCommandBuffer cmd,VkImage image,VkImageLayout layout,const VkClearColorValue* color,
                        u32 n,const VkImageSubresourceRange* ranges){
-    auto c=(Command*)cmd;u32 w,h;
-    auto ptr=imageBytes(c,image,VK_IMAGE_USAGE_TRANSFER_DST_BIT,w,h);
+    auto c=(Command*)cmd;u32 w,h,pitch,bpp;
+    auto ptr=imageBytes(c,image,VK_IMAGE_USAGE_TRANSFER_DST_BIT,w,h,pitch,bpp);
     if(!ptr||n!=1||!color||!ranges||ranges->aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||
        ranges->baseArrayLayer||ranges->baseMipLevel||
        (ranges->layerCount!=1&&ranges->layerCount!=VK_REMAINING_ARRAY_LAYERS)||
@@ -62,11 +60,14 @@ static void clearImage(VkCommandBuffer cmd,VkImage image,VkImageLayout layout,co
         float f=color->float32[j];
         pixel|=(!(f>0)?0u:f>=1?255u:u32(f*255+0.5f))<<(j*8);
     }
-    addTransfer(c,{ptr,nullptr,w*h*4,1,0,0,pixel});
+    if(bpp==1)pixel=(pixel&255)*0x01010101u;
+    if(guest(c->device)->image(image)->format==VK_FORMAT_B8G8R8A8_UNORM)
+        pixel=(pixel&0xff00ff00u)|((pixel&255)<<16)|((pixel>>16)&255);
+    addTransfer(c,{ptr,nullptr,w*bpp,h,pitch,0,pixel});
 }
 static void regionCopy(VkCommandBuffer cmd,VkImage image,VkBuffer handle,u32 n,const VkBufferImageCopy* regions,bool upload){
-    auto c=(Command*)cmd;auto b=(Buffer*)handle;u32 w,h;
-    auto ptr=imageBytes(c,image,upload?VK_IMAGE_USAGE_TRANSFER_DST_BIT:VK_IMAGE_USAGE_TRANSFER_SRC_BIT,w,h);
+    auto c=(Command*)cmd;auto b=(Buffer*)handle;u32 w,h,pitch,bpp;
+    auto ptr=imageBytes(c,image,upload?VK_IMAGE_USAGE_TRANSFER_DST_BIT:VK_IMAGE_USAGE_TRANSFER_SRC_BIT,w,h,pitch,bpp);
     if(!ptr||!b||!b->data||!(b->usage&(upload?VK_BUFFER_USAGE_TRANSFER_SRC_BIT:VK_BUFFER_USAGE_TRANSFER_DST_BIT))){
         c->ctx.recorder.bad=true;return;
     }
@@ -76,12 +77,12 @@ static void regionCopy(VkCommandBuffer cmd,VkImage image,VkBuffer handle,u32 n,c
         u32 row=r.bufferRowLength?r.bufferRowLength:width;
         if(sub.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT||sub.mipLevel||sub.baseArrayLayer||sub.layerCount!=1||
            r.imageOffset.z||r.imageExtent.depth!=1||x>=w||y>=h||!width||!height||width>w-x||height>h-y||
-           row<width||row>0x3fffffff||r.bufferOffset>b->size||4*(u64(row)*(height-1)+width)>b->size-r.bufferOffset){
+           row<width||row>0x3fffffff||r.bufferOffset>b->size||bpp*(u64(row)*(height-1)+width)>b->size-r.bufferOffset){
             c->ctx.recorder.bad=true;return;
         }
-        auto pixels=ptr+4*(y*w+x);auto bytes=b->data+r.bufferOffset;
-        if(!addTransfer(c,{upload?pixels:bytes,upload?bytes:pixels,width*4,height,
-                           (upload?w:row)*4,(upload?row:w)*4}))return;
+        auto pixels=ptr+y*pitch+x*bpp;auto bytes=b->data+r.bufferOffset;
+        if(!addTransfer(c,{upload?pixels:bytes,upload?bytes:pixels,width*bpp,height,
+                           upload?pitch:row*bpp,upload?row*bpp:pitch}))return;
     }
 }
 static void readImage(VkCommandBuffer cmd,VkImage src,VkImageLayout,VkBuffer dst,u32 n,const VkBufferImageCopy* r){

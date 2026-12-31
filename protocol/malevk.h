@@ -26,7 +26,7 @@ inline bool valid(const Batch& b,u32 bytes,u32 w,u32 h){
         const Op& op=b.ops[i];
         auto d=op.data;
         switch(op.code){
-        case Begin: if(i)return false; break;
+        case Begin: if(i||d[4]>1)return false; break;
         case Bind: if(!d[0]||d[0]>MaxPrograms)return false; state|=1; break;
         case Viewport: case Scissor:
             if(!d[2] || !d[3] || d[0]>=w || d[1]>=h || d[2]>w-d[0] || d[3]>h-d[1])return false;
