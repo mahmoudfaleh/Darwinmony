@@ -10,6 +10,7 @@
 #define CHECK(call) do { VkResult result=(call); if(result!=VK_SUCCESS)return result; } while(0)
 #include "validate.h"
 #include "texture.h"
+#include <new>
 namespace malevk {
 static const u32 vs[]={
 #include "flat.vert.inc"
@@ -19,6 +20,7 @@ static const u32 fs[]={
 };
 struct PipelineState {
     Texture textures[2]{};
+    Texture* array=nullptr;
     Geometry geometry{};
     VkBuffer mesh{};
     VkDescriptorBufferInfo ranges[MaxBlocks]{};
@@ -46,17 +48,23 @@ struct PipelineState {
         if(mapped)vkUnmapMemory(dev,meshMemory);
         vkDestroyBuffer(dev,mesh,nullptr);
         vkFreeMemory(dev,meshMemory,nullptr);
-        geometry={};mesh={};meshMemory={};mapped=nullptr;
+        mesh={};meshMemory={};mapped=nullptr;
         vkDestroyPipeline(dev,pipeline,nullptr); pipeline={};
         vkDestroyPipelineLayout(dev,layout,nullptr); layout={};
         for(auto& shader:shaders){vkDestroyShaderModule(dev,shader,nullptr);shader={};}
         for(auto& t:textures)t.release();
+        if(array){
+            for(u32 i=0;i<geometry.tableCount;i++)array[i].release();
+            delete[] array;array=nullptr;
+        }
+        geometry={};
     }
 };
 struct Renderer : PipelineState {
     PipelineState extra[MaxPrograms-1]{};
     PipelineState& slot(u32 id){return id?extra[id-1]:static_cast<PipelineState&>(*this);}
-    bool robust=false;
+    bool robust=false,dynamic=false,nonUniform=false,runtime=false;
+    u32 ordinaryLimit=0,updateLimit=0;
     VkResult loadGeometry(const Upload& u){
         auto data=u.data+(u.vsBytes+u.fsBytes)/4;
         memcpy(&geometry,data,sizeof geometry);
@@ -123,7 +131,7 @@ struct Renderer : PipelineState {
         }
         if(instance)vkDestroyInstance(instance,nullptr);
     }
-    VkResult init(void* target,u32 width,u32 height){
+    VkResult init(void* target,u32 width,u32 height,bool probe=false){
         w=width; h=height;
         if(!w||!h||w>16384||h>16384)return VK_ERROR_FORMAT_NOT_SUPPORTED;
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -154,12 +162,50 @@ struct Renderer : PipelineState {
         vkGetPhysicalDeviceFeatures(gpu,&available);
         robust=available.robustBufferAccess;
         enabled.robustBufferAccess=available.robustBufferAccess;
+        dynamic=enabled.shaderSampledImageArrayDynamicIndexing=available.shaderSampledImageArrayDynamicIndexing;
         dc.pEnabledFeatures=&enabled;
         dc.queueCreateInfoCount=1; dc.pQueueCreateInfos=&qi;
+        const char* ext[3]{};
 #ifdef __ANDROID__
-        const char* ext[]={"VK_ANDROID_external_memory_android_hardware_buffer","VK_EXT_queue_family_foreign"};
-        dc.enabledExtensionCount=2; dc.ppEnabledExtensionNames=ext;
+        ext[dc.enabledExtensionCount++]="VK_ANDROID_external_memory_android_hardware_buffer";
+        ext[dc.enabledExtensionCount++]="VK_EXT_queue_family_foreign";
 #endif
+        VkExtensionProperties extensions[512];
+        n=512;
+        auto status=vkEnumerateDeviceExtensionProperties(gpu,nullptr,&n,extensions);
+        bool indexing=false;
+        if(status==VK_SUCCESS||status==VK_INCOMPLETE)
+            for(u32 i=0;i<n;i++)if(!strcmp(extensions[i].extensionName,"VK_EXT_descriptor_indexing"))indexing=true;
+        VkPhysicalDeviceDescriptorIndexingFeatures features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES};
+        VkPhysicalDeviceDescriptorIndexingProperties limits{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES};
+        VkPhysicalDeviceProperties2 gpuProps{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,indexing?&limits:nullptr};
+        vkGetPhysicalDeviceProperties2(gpu,&gpuProps);
+        auto minimum=[](u32 a,u32 b){return a<b?a:b;};
+        auto& l=gpuProps.properties.limits;
+        ordinaryLimit=minimum(minimum(l.maxPerStageDescriptorSamplers,l.maxDescriptorSetSamplers),
+            minimum(l.maxPerStageDescriptorSampledImages,l.maxDescriptorSetSampledImages));
+        ordinaryLimit=minimum(ordinaryLimit,l.maxPerStageResources);
+        if(indexing){
+            VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&features};
+            vkGetPhysicalDeviceFeatures2(gpu,&query);
+            runtime=features.runtimeDescriptorArray;
+            nonUniform=features.shaderSampledImageArrayNonUniformIndexing;
+            bool update=features.descriptorBindingSampledImageUpdateAfterBind;
+            if(update){
+                updateLimit=minimum(minimum(limits.maxPerStageDescriptorUpdateAfterBindSamplers,
+                    limits.maxDescriptorSetUpdateAfterBindSamplers),minimum(limits.maxPerStageDescriptorUpdateAfterBindSampledImages,
+                    limits.maxDescriptorSetUpdateAfterBindSampledImages));
+                updateLimit=minimum(updateLimit,limits.maxPerStageUpdateAfterBindResources);
+            }
+            features={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES};
+            features.shaderSampledImageArrayNonUniformIndexing=nonUniform;
+            features.runtimeDescriptorArray=runtime;
+            features.descriptorBindingSampledImageUpdateAfterBind=update;
+            dc.pNext=&features;
+            ext[dc.enabledExtensionCount++]="VK_EXT_descriptor_indexing";
+        }
+        dc.ppEnabledExtensionNames=ext;
+        if(probe)return VK_SUCCESS;
         CHECK(vkCreateDevice(gpu,&dc,nullptr,&dev));
         vkGetDeviceQueue(dev,family,0,&queue);
         vkGetPhysicalDeviceMemoryProperties(gpu,&memoryTypes);
@@ -255,14 +301,33 @@ struct Renderer : PipelineState {
         return result;
     }
     VkResult buildProgram(const Upload& u,const ShaderLayout& spec){
+        if((spec.nonUniform&&!nonUniform)||(spec.runtime&&!runtime))return VK_ERROR_FEATURE_NOT_PRESENT;
+        bool large=false;
+        if(spec.length){
+            u32 resources=spec.length+spec.count+spec.blocks;
+            large=resources>ordinaryLimit;
+            if((!dynamic&&!spec.nonUniform)||(large&&resources>updateLimit))return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
         if(u.magic==ProgramMagic){CHECK(loadGeometry(u));}
+        if(spec.length){
+            array=new(std::nothrow) Texture[spec.length]{};
+            if(!array)return VK_ERROR_OUT_OF_HOST_MEMORY;
+            auto src=u.data+(u.vsBytes+u.fsBytes+sizeof geometry+geometry.vertices+geometry.indices+
+                geometry.imageBytes()-geometry.tableBytes())/4;
+            for(u32 i=0;i<spec.length;i++){
+                auto t=geometry.table[i];
+                if(!t.w)continue;
+                CHECK(array[i].init(dev,memoryTypes,u,i,geometry,src));
+                src+=t.w*t.h;
+            }
+        }
         for(u32 i=0;i<spec.count;i++){
             if(spec.slots[i].input)textures[i].dev=dev;
             else CHECK(textures[i].init(dev,memoryTypes,u,i,geometry));
         }
         if(spec.sets){
             textures[0].dev=dev;
-            CHECK(textures[0].descriptors(textures,spec,view,ranges));
+            CHECK(textures[0].descriptors(textures,spec,view,ranges,array,large));
         }
         return makePipeline(&u);
     }
@@ -309,12 +374,16 @@ struct Renderer : PipelineState {
         blend.colorWriteMask=geometry.topology?geometry.mask:15;
         if(geometry.blend){
             blend.blendEnable=VK_TRUE;
-            blend.srcColorBlendFactor=geometry.blend==1?VK_BLEND_FACTOR_SRC_ALPHA:VK_BLEND_FACTOR_ONE;
-            blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
-            blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            blend.srcColorBlendFactor=VkBlendFactor(geometry.srcColor);
+            blend.dstColorBlendFactor=VkBlendFactor(geometry.dstColor);
+            blend.srcAlphaBlendFactor=VkBlendFactor(geometry.srcAlpha);
+            blend.dstAlphaBlendFactor=VkBlendFactor(geometry.dstAlpha);
+            blend.colorBlendOp=VkBlendOp(geometry.colorOp);
+            blend.alphaBlendOp=VkBlendOp(geometry.alphaOp);
         }
         VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
         cb.attachmentCount=1; cb.pAttachments=&blend;
+        memcpy(cb.blendConstants,geometry.constants,sizeof geometry.constants);
         VkDynamicState states[]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
         VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,nullptr,0,2,states};
         VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
@@ -336,7 +405,11 @@ struct Renderer : PipelineState {
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         CHECK(vkBeginCommandBuffer(cmd,&begin));
         VkRect2D area{{0,0},{w,h}};
-        for(u32 j=0;j<MaxPrograms;j++)for(auto& t:slot(j).textures)t.transfer(cmd);
+        for(u32 j=0;j<MaxPrograms;j++){
+            auto& state=slot(j);
+            for(auto& t:state.textures)t.transfer(cmd);
+            if(state.array)for(u32 i=0;i<state.geometry.tableCount;i++)state.array[i].transfer(cmd);
+        }
         for(u32 i=0;i<b.count;i++){
             auto& op=b.ops[i]; auto d=op.data;
             if((op.code==Draw||op.code==DrawArrays||op.code==DrawIndexed)&&
@@ -376,6 +449,12 @@ struct Renderer : PipelineState {
                 if(active->geometry.indices)vkCmdBindIndexBuffer(cmd,active->mesh,active->geometry.vertices,VK_INDEX_TYPE_UINT32);
                 if(active->textures[0].setCount)vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,active->layout,0,active->textures[0].setCount,active->textures[0].sets,0,nullptr);
                 break;
+            case FloatViewport:{
+                VkViewport vp{};
+                static_assert(sizeof vp==6*sizeof(float));
+                memcpy(&vp,d,sizeof vp);
+                vkCmdSetViewport(cmd,0,1,&vp);break;
+            }
             case Viewport:{
                 VkViewport vp{float(d[0]),float(d[1]),float(d[2]),float(d[3]),0,1};
                 vkCmdSetViewport(cmd,0,1,&vp);break;
@@ -434,6 +513,12 @@ static void serve(int s,Renderer& r){
         if(send(s,&status,sizeof status,MSG_NOSIGNAL)!=sizeof status || status!=VK_SUCCESS)return;
     }
 }
+}
+extern "C" __attribute__((visibility("default"))) void malemony_caps(DMsg* msg){
+    malevk::Renderer renderer;
+    if(renderer.init(nullptr,1,1,true)!=VK_SUCCESS)return;
+    msg->n=(renderer.dynamic?D_DYNAMIC:0)|(renderer.nonUniform?D_NONUNIFORM:0)|(renderer.runtime?D_RUNTIME:0);
+    msg->size=renderer.ordinaryLimit>renderer.updateLimit?renderer.ordinaryLimit:renderer.updateLimit;
 }
 extern "C" __attribute__((visibility("default"))) void malemony_render(int s,void* target,u32 w,u32 h){
     malevk::Renderer renderer;

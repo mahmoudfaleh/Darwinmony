@@ -21,7 +21,7 @@ static VkResult makeImage(VkDevice d,const VkImageCreateInfo* ci,const VkAllocat
     if((!linear&&ci->tiling!=VK_IMAGE_TILING_OPTIMAL)||
        (ci->initialLayout!=VK_IMAGE_LAYOUT_UNDEFINED&&(!linear||ci->initialLayout!=VK_IMAGE_LAYOUT_PREINITIALIZED))||
        ci->extent.width>limit||ci->extent.height>limit||
-       (ci->usage&~wsi::rgbaUsage)||
+       !wsi::validUsage(ci->usage)||
        ((ci->usage&VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)&&(linear||!wsi::colorUsage(ci->usage))))return VK_ERROR_FORMAT_NOT_SUPPORTED;
     auto g=guest(d);
     for(auto& i:g->images)if(!i.token){

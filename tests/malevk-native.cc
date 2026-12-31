@@ -44,7 +44,17 @@ int main(){
     yuv.samplerYcbcrConversion=0;
     indexing.runtimeDescriptorArray=1;
     assert(discovery::createDevice(phys,&dc,nullptr,&created)==VK_ERROR_FEATURE_NOT_PRESENT);
-    indexing.runtimeDescriptorArray=0;
+    int capsPair[2];assert(!socketpair(AF_UNIX,SOCK_SEQPACKET,0,capsPair));
+    DMsg capsReply{};capsReply.type=D_MALEMONY_CAPS;
+    malemony_caps(&capsReply);
+    assert(d_send(capsPair[1],capsReply,D_HEAD,nullptr,0));
+    discovery::queryCaps(gpu,capsPair[0]);
+    DMsg request{};assert(d_recv(capsPair[1],request,nullptr)&&request.type==D_MALEMONY_CAPS);
+    close(capsPair[1]);
+    discovery::features2(phys,&query);
+    assert(query.features.shaderSampledImageArrayDynamicIndexing&&indexing.runtimeDescriptorArray&&
+           indexing.shaderSampledImageArrayNonUniformIndexing&&gpu.limit==512);
+    puts("Host capability query and guest indexing feature negotiation passed");
     assert(!discovery::createDevice(phys,&dc,nullptr,&created));
     VkDeviceQueueInfo2 queueInfo{VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2};
     VkQueue checkQueue{};
@@ -178,6 +188,46 @@ int main(){
     VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,need.size,0};
     VkDeviceMemory backing;
     assert(!allocate(d,&alloc,nullptr,&backing)&&!bindImage(d,scratch,backing,0));
+    {
+        auto copy=(PFN_vkCmdCopyImage)guestGetDeviceProcAddr(d,"vkCmdCopyImage");
+        assert(copy);
+        Command cmd{};cmd.device=d;
+        auto cb=VkCommandBuffer(&cmd);
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        assert(!wsi::begin(cb,&bi));
+        Target headless{};headless.w=headless.h=232;headless.acquired=true;
+        VkClearValue clear{};
+        VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        rp.renderPass=VkRenderPass(1);rp.framebuffer=VkFramebuffer(&headless);
+        rp.renderArea.extent={232,232};rp.clearValueCount=1;rp.pClearValues=&clear;
+        beginPass(cb,&rp,VK_SUBPASS_CONTENTS_INLINE);
+        cmd.ctx.recorder.viewport({0.25f,232,232,-232,0.2f,0.8f});
+        Context::endPass(cb);
+        VkImageSubresourceLayers layer{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+        VkImageCopy rect{layer,{1,2,0},layer,{10,11,0},{2,2,1}};
+        copy(cb,scratch,VK_IMAGE_LAYOUT_GENERAL,scratch,VK_IMAGE_LAYOUT_GENERAL,1,&rect);
+        assert(!endCommand(cb)&&cmd.saved==1);
+        auto bad=cmd.first->recorder.b;bad.ops[1].data[1]=0x7fc00000;
+        assert(!valid(bad,bad.bytes(),232,232));
+        void* data=nullptr;assert(!map(d,backing,0,need.size,0,&data));
+        auto words=(u32*)data;
+        words[2*232+1]=123;words[3*232+2]=456;
+        VkSubmitInfo batch{VK_STRUCTURE_TYPE_SUBMIT_INFO};batch.commandBufferCount=1;batch.pCommandBuffers=&cb;
+        assert(!submit(q,1,&batch,nullptr));
+        assert(words[11*232+10]==123&&words[12*232+11]==456&&!words[11*232+9]);
+        unmap(d,backing);
+        assert(!wsi::begin(cb,&bi));
+        rect.srcOffset.x=-1;
+        copy(cb,scratch,VK_IMAGE_LAYOUT_GENERAL,scratch,VK_IMAGE_LAYOUT_GENERAL,1,&rect);
+        assert(endCommand(cb)==VK_ERROR_FEATURE_NOT_PRESENT);
+        auto transient=local;transient.usage=208;transient.extent={512,512,1};
+        VkImage temp{};
+        assert(!createImage(d,&transient,nullptr,&temp));
+        destroyImage(d,temp,nullptr);
+        transient.usage|=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        assert(createImage(d,&transient,nullptr,&temp)==VK_ERROR_FORMAT_NOT_SUPPORTED);
+        puts("V26 CopyImage dispatch, pass ordering, bounds and 512x512 transient image passed");
+    }
     destroyImage(d,scratch,nullptr);
     ((PFN_vkFreeMemory)guestGetDeviceProcAddr(d,"vkFreeMemory"))(d,backing,nullptr);
     local.usage|=VK_IMAGE_USAGE_STORAGE_BIT;
@@ -412,6 +462,11 @@ int main(){
     flags23[1]=VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT;
     assert(setLayout(d,&blocksInfo,nullptr,&blockLayout)==VK_ERROR_FEATURE_NOT_PRESENT);
     flags23[1]=flags23[0];
+    Geometry badTable{};badTable.topology=3;badTable.tableCount=513;
+    assert(!badTable.valid());
+    badTable.tableCount=512;badTable.table[511]={1,1,384};
+    assert(!badTable.valid());
+    badTable.table[511]={1,0,0};assert(!badTable.valid());
     Geometry invalidBlock{};
     invalidBlock.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     invalidBlock.blocks=1;
@@ -441,7 +496,23 @@ int main(){
     VkMemoryAllocateInfo alloc23{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,48,0};
     VkDeviceMemory mem23;
     assert(!allocate(d,&alloc23,nullptr,&mem23)&&!bindMemory(d,blockBuffer,mem23,0));
-    for(int frame=0;frame<5;frame++){
+    binding.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    binding.descriptorCount=512;
+    VkDescriptorSetLayout tableLayout;
+    assert(!setLayout(d,&lci,nullptr,&tableLayout));
+    size={binding.descriptorType,512};
+    VkDescriptorPool tablePool;
+    assert(!descriptorPool(d,&pci,nullptr,&tablePool));
+    ai.descriptorPool=tablePool;ai.pSetLayouts=&tableLayout;
+    VkDescriptorSet tableSet;
+    assert(!allocateSets(d,&ai,&tableSet));
+    MeshTest fixed(d,VkRenderPass(1),guestGetDeviceProcAddr,tableLayout,false,false,1);
+    MeshTest runtime(d,VkRenderPass(1),guestGetDeviceProcAddr,tableLayout,false,false,2);
+    assert(!map(d,memory,0,4,0,&texel));memcpy(texel,"\0\xff\0\xff",4);unmap(d,memory);
+    auto tile=di;tile.imageView=VkImageView(sampleImage);
+    auto tableWrite=write;tableWrite.dstSet=tableSet;tableWrite.dstArrayElement=3;
+    updateSets(d,1,&tableWrite,0,nullptr);
+    for(int frame:{0,1,2,3,5,6,4}){
         int pair[2];assert(!socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair));endpoint=pair[0];
         std::thread worker([&]{
             DMsg msg{};int fd=-1;
@@ -468,7 +539,12 @@ int main(){
             bindSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,blockMesh.layout,0,1,&blockSet,0,nullptr);
             blockMesh.draw(cmd);
         }
-        if(frame>=3)mesh.draw(cmd);
+        if(frame==3||frame==4)mesh.draw(cmd);
+        if(frame>=5){
+            auto& program=frame==5?fixed:runtime;
+            bindSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,program.layout,0,1,&tableSet,0,nullptr);
+            program.draw(cmd);
+        }
         if(frame==3){
             bindSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,feedback.layout,0,1,&inputSet,0,nullptr);
             feedback.draw(cmd);
@@ -496,8 +572,14 @@ int main(){
             float data[]={1,1,0,1,0,1,1,1};
             memcpy((u8*)ptr+16,data,sizeof data);unmap(d,mem23);
         }
+        if(frame==5){
+            tableWrite.dstArrayElement=511;tableWrite.pImageInfo=&tile;
+            updateSets(d,1,&tableWrite,0,nullptr);
+        }
+        auto limit=host.ordinaryLimit;
+        if(frame==6)host.ordinaryLimit=16;
         assert(!submit(q,1,&batch,nullptr));
-        close(endpoint);worker.join();close(pair[1]);
+        close(endpoint);worker.join();close(pair[1]);host.ordinaryLimit=limit;
         if(frame==3){
             auto bad=c.ctx.recorder.b;
             auto& op=bad.ops[bad.count-2];
@@ -523,7 +605,13 @@ int main(){
         VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,nullptr,host.mem,0,VK_WHOLE_SIZE};
         assert(!vkInvalidateMappedMemoryRanges(host.dev,1,&range));
         auto px=(u8*)ptr+layout.offset+layout.rowPitch*64+128*4;
-        if(frame==4){
+        if(frame==5){
+            assert(!memcmp(px,"\0\0\xff\xff",4));
+            puts("Push constant selected late-written sampler 511 passed");
+        }else if(frame==6){
+            assert(!memcmp(px-64*4,"\0\xff\0\xff",4)&&!memcmp(px+64*4,"\0\0\xff\xff",4));
+            puts("Nonuniform runtime sampler array slots 3 and 511 passed");
+        }else if(frame==4){
             assert(!memcmp(px-64*4,"\0\xff\0\xff",4));
             assert(!memcmp(px+64*4,"\0\0\xff\xff",4));
             puts("Two pipelines, sampled descriptor binding 7 and split frame passed");
@@ -536,6 +624,7 @@ int main(){
         }else for(int j=0;j<4;j++)assert(px[j]==(j==frame||j==3?255:0));
         vkUnmapMemory(host.dev,host.mem);
     }
+    dropDescriptorPool(d,tablePool,nullptr);dropSetLayout(d,tableLayout,nullptr);
     dropDescriptorPool(d,blockPool,nullptr);dropSetLayout(d,blockLayout,nullptr);
     destroyBuffer(d,blockBuffer,nullptr);drop(d,mem23,nullptr);
     dropDescriptorPool(d,inputPool,nullptr);dropSetLayout(d,inputLayout,nullptr);

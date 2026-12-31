@@ -1,5 +1,5 @@
 // Coherent guest memory operations, executed in queue order at submission.
-// These run before any render pass. Host-side textures snapshot the results.
+// Preserve transfer order across render pass boundaries and snapshot at submission.
 static VkResult endCommand(VkCommandBuffer cmd){
     auto& x=Context::from(cmd);
     if(x.socket<0&&x.state==Context::Recording&&!x.recorder.bad){
@@ -9,6 +9,9 @@ static VkResult endCommand(VkCommandBuffer cmd){
     return Context::end(cmd);
 }
 static bool addTransfer(Command* c,Transfer transfer){
+    if(c->ctx.state==Context::Closed&&!c->savePass()){
+        c->ctx.recorder.bad=true;return false;
+    }
     if(c->ctx.state!=Context::Recording||c->transferCount>=64){
         c->ctx.recorder.bad=true;return false;
     }
@@ -43,6 +46,30 @@ static u8* imageBytes(Command* c,VkImage image,u32 usage,u32& w,u32& h,u32& pitc
     if(!i||i->nv12||!(i->usage&usage))return nullptr;
     w=i->w;h=i->h;bpp=i->bpp();
     return g->pixels(i,pitch);
+}
+static void copyImage(VkCommandBuffer cmd,VkImage src,VkImageLayout from,VkImage dst,VkImageLayout to,
+                      u32 n,const VkImageCopy* regions){
+    auto c=(Command*)cmd;
+    u32 sw,sh,sp,sb,dw,dh,dp,db;
+    auto a=imageBytes(c,src,VK_IMAGE_USAGE_TRANSFER_SRC_BIT,sw,sh,sp,sb);
+    auto b=imageBytes(c,dst,VK_IMAGE_USAGE_TRANSFER_DST_BIT,dw,dh,dp,db);
+    if(!a||!b||sb!=db||!regions||!n||
+       (from!=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL&&from!=VK_IMAGE_LAYOUT_GENERAL)||
+       (to!=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL&&to!=VK_IMAGE_LAYOUT_GENERAL)){
+        trace("error: unsupported image copy endpoints");c->ctx.recorder.bad=true;return;
+    }
+    auto fits=[](VkImageSubresourceLayers sub,VkOffset3D off,VkExtent3D extent,u32 w,u32 h){
+        return sub.aspectMask==VK_IMAGE_ASPECT_COLOR_BIT&&!sub.mipLevel&&!sub.baseArrayLayer&&sub.layerCount==1&&
+            !off.z&&extent.depth==1&&validArea(off.x,off.y,extent.width,extent.height,w,h);
+    };
+    for(u32 i=0;i<n;i++){
+        const auto& r=regions[i];
+        if(!fits(r.srcSubresource,r.srcOffset,r.extent,sw,sh)||!fits(r.dstSubresource,r.dstOffset,r.extent,dw,dh)){
+            c->ctx.recorder.bad=true;return;
+        }
+        if(!addTransfer(c,{b+r.dstOffset.y*dp+r.dstOffset.x*db,a+r.srcOffset.y*sp+r.srcOffset.x*sb,
+                           r.extent.width*sb,r.extent.height,dp,sp}))return;
+    }
 }
 static void clearImage(VkCommandBuffer cmd,VkImage image,VkImageLayout layout,const VkClearColorValue* color,
                        u32 n,const VkImageSubresourceRange* ranges){

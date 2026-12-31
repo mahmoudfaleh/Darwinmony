@@ -7,7 +7,8 @@ constexpr u32 TextureMagic=0x3154584d, DualMagic=0x3254584d, MaxEdge=128, MaxSha
 constexpr u32 MaxPixels=MaxEdge*MaxEdge;
 // Program records carry shaders followed by one interleaved vertex stream
 // and indices normalized to uint32. All sizes below are in bytes.
-constexpr u32 ProgramMagic=0x3554584d;
+constexpr u32 ProgramMagic=0x3654584d;
+constexpr u32 MaxTable=512;
 constexpr u32 MaxBlocks=16,MaxBindings=MaxBlocks+2;
 constexpr u32 UniformBytes=16384,StorageBytes=65536;
 // Core VkFormat groups. The type code matches SPIR-V float/sint/uint
@@ -35,10 +36,21 @@ inline VertexType vertexType(u32 f){
 }
 struct Geometry {
     u32 topology,cull,front,mask,blend,components,stride,offset,vertices,indices,vertexFormat;
+    u32 srcColor,dstColor,colorOp,srcAlpha,dstAlpha,alphaOp;
+    float constants[4];
     // A zero-by-zero record references input attachment zero, with no inline pixels.
     struct Sample {u32 set,binding,w,h,sampler;};
     u32 samples;
     Sample images[2];
+    // Sparse combined samplers. Zero extents are holes, never input attachments.
+    struct Entry {u8 w,h;unsigned short sampler;};
+    u32 tableSet,tableBinding,tableCount;
+    Entry table[MaxTable];
+    u32 tableBytes()const{
+        u32 n=0;
+        for(u32 i=0;i<tableCount;i++)n+=table[i].w*table[i].h*4;
+        return n;
+    }
     // Read-only buffer snapshots follow the sampled image payload.
     struct Block {u32 set,binding,type,bytes;};
     u32 blocks;
@@ -49,12 +61,21 @@ struct Geometry {
         return n;
     }
     u32 imageBytes()const{
-        u32 n=0;
+        u32 n=tableBytes();
         for(u32 i=0;i<samples;i++)n+=images[i].w*images[i].h*4;
         return n;
     }
     bool valid()const{
-        if(samples>2||blocks>MaxBlocks)return false;
+        if(samples>2||blocks>MaxBlocks||tableCount>MaxTable)return false;
+        if(tableCount){
+            if(tableSet>=4||tableBinding>=1024||!tableBytes())return false;
+            for(u32 i=0;i<tableCount;i++){
+                auto t=table[i];
+                if(t.w>MaxEdge||t.h>MaxEdge||(!t.w)!=(!t.h)||t.sampler>=384)return false;
+            }
+            for(u32 i=0;i<samples;i++)if(images[i].set==tableSet&&images[i].binding==tableBinding)return false;
+            for(u32 i=0;i<blocks;i++)if(buffers[i].set==tableSet&&buffers[i].binding==tableBinding)return false;
+        }
         for(u32 i=0;i<blocks;i++){
             auto b=buffers[i];
             if(b.set>=4||b.binding>=1024||(b.type!=6&&b.type!=7)||!b.bytes||
@@ -67,7 +88,8 @@ struct Geometry {
             if(s.sampler>=384||(!s.w)!=(!s.h)||s.w>MaxEdge||s.h>MaxEdge||s.set>=4||s.binding>=1024)return false;
         }
         auto vt=vertexType(vertexFormat);
-        return topology>=1&&topology<=5&&cull<=3&&front<=1&&mask<=15&&blend<=2&&
+        return topology>=1&&topology<=5&&cull<=3&&front<=1&&mask<=15&&blend<=1&&
+            srcColor<=14&&dstColor<=14&&srcAlpha<=14&&dstAlpha<=14&&colorOp<=4&&alphaOp<=4&&
             vertices<=65536&&indices<=65536&&!(vertices%4)&&!(indices%4)&&
             (components?(vt.bytes&&components==vt.kind&&stride<=2048&&stride%vt.alignment==0&&
               offset<=stride&&offset%vt.alignment==0&&vt.bytes<=stride-offset):!vertices&&!vertexFormat);

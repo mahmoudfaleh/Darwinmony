@@ -22,14 +22,8 @@ struct Recorder {
     }
     void bind(u32 id){ emit(Bind,&id,4); }
     void viewport(const VkViewport& v){
-        float xywh[]={v.x,v.y,v.width,v.height};
-        u32 data[4];
-        for(unsigned i=0;i<4;i++){
-            if(!(xywh[i]>=0 && xywh[i]<=16384) || float(u32(xywh[i]))!=xywh[i]){ bad=true; return; }
-            data[i]=u32(xywh[i]);
-        }
-        if(v.minDepth!=0 || v.maxDepth!=1)bad=true;
-        emit(Viewport,data,16);
+        float values[]={v.x,v.y,v.width,v.height,v.minDepth,v.maxDepth};
+        emit(FloatViewport,values,sizeof values);
     }
     void scissor(const VkRect2D& r){
         u32 data[]={u32(r.offset.x),u32(r.offset.y),r.extent.width,r.extent.height};

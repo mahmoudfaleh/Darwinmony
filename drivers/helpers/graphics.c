@@ -115,7 +115,7 @@ static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhys
         const char* required[]={"vkAllocateMemory","vkBindImageMemory","vkBindImageMemory2","vkCreateImage",
             "vkCreateSemaphore","vkDestroyImage","vkDestroySemaphore","vkDeviceWaitIdle","vkFreeMemory",
             "vkGetImageMemoryRequirements","vkQueueSubmit","vkGetNativeBufferPropertiesOHOS",
-            "vkQueueSignalReleaseImageOHOS","vkImportSemaphoreFdKHR","vkGetSemaphoreFdKHR"};
+            "vkQueueSignalReleaseImageOHOS","vkImportSemaphoreFdKHR","vkGetSemaphoreFdKHR","vkCmdCopyImage"};
         unsigned count=sizeof(required)/sizeof(required[0]),found=0;
         for(unsigned i=0;i<count;i++){
             if(deviceProc(d,required[i]))found++;

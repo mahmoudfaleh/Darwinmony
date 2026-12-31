@@ -4,9 +4,16 @@ namespace wsi {
 // DDGR combines color, transfer, sampling and input-attachment usage (151).
 // Image storage limits are separate from the inline texture upload limit.
 constexpr u32 rgbaUsage=VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|
-    VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+    VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT|
+    VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+static bool validUsage(u32 usage){
+    if(!usage||(usage&~rgbaUsage))return false;
+    if(!(usage&VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT))return true;
+    return (usage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)&&
+        !(usage&~(VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT));
+}
 static bool colorUsage(u32 usage){
-    return (usage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)&&!(usage&~rgbaUsage);
+    return (usage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)&&validUsage(usage);
 }
 static bool sampleUsage(u32 usage){
     return (usage&VK_IMAGE_USAGE_SAMPLED_BIT)&&!(usage&~(VK_IMAGE_USAGE_SAMPLED_BIT|
@@ -94,7 +101,7 @@ struct Command {
     struct Pass {
         Recorder recorder;
         DrawState draws[MaxPrograms];
-        u32 count;
+        u32 count,transferEnd;
         Target* target;
         Pass* next;
     };
@@ -112,7 +119,7 @@ struct Command {
         p->recorder=ctx.recorder;p->count=count;p->target=target;
         for(u32 i=0;i<count;i++)p->draws[i]=draws[i];
         if(last)last->next=p;else first=p;
-        last=p;++saved;count=0;
+        p->transferEnd=transferCount;last=p;++saved;count=0;target=nullptr;
         ctx.state=Context::Recording;
         return true;
     }
@@ -240,11 +247,13 @@ static VkResult submit(VkQueue queue,u32 n,const VkSubmitInfo* batches,VkFence f
         for(u32 i=0;i<b.commandBufferCount;i++){
             auto c=(Command*)b.pCommandBuffers[i];
             if(!c||c->ctx.state!=Context::Executable)return VK_ERROR_FEATURE_NOT_PRESENT;
-            for(u32 k=0;k<c->transferCount;k++)c->transfers[k].run();
+            u32 k=0;
             for(auto p=c->first;p;p=p->next){
+                while(k<p->transferEnd)c->transfers[k++].run();
                 auto result=p->target->render(p->recorder,p->draws,p->count);
                 if(result)return result;
             }
+            while(k<c->transferCount)c->transfers[k++].run();
             if(!c->target)continue;
             auto r=c->target->render(c->ctx.recorder,c->draws,c->count);
             if(r)return r;

@@ -30,11 +30,14 @@ static void barrier(VkCommandBuffer cmd,VkPipelineStageFlags,VkPipelineStageFlag
                     u32,const VkMemoryBarrier*,u32 nb,const VkBufferMemoryBarrier* buffers,
                     u32 ni,const VkImageMemoryBarrier* images){
     auto& x=Context::from(cmd);
-    if(x.state==Context::Inside||flags&~VK_DEPENDENCY_BY_REGION_BIT)x.recorder.bad=true;
+    // Input-attachment dependencies are emitted before each feedback draw by replay.
+    if((x.state==Context::Inside&&(!(flags&VK_DEPENDENCY_BY_REGION_BIT)||nb))||
+       flags&~VK_DEPENDENCY_BY_REGION_BIT)x.recorder.bad=true;
     for(u32 i=0;i<nb;i++)if(buffers[i].srcQueueFamilyIndex!=buffers[i].dstQueueFamilyIndex)x.recorder.bad=true;
     for(u32 i=0;i<ni;i++){
         auto& image=images[i];
-        if(image.srcQueueFamilyIndex!=image.dstQueueFamilyIndex||
+        if((x.state==Context::Inside&&image.oldLayout!=image.newLayout)||
+           image.srcQueueFamilyIndex!=image.dstQueueFamilyIndex||
            image.subresourceRange.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT)x.recorder.bad=true;
     }
 }

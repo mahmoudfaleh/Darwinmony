@@ -233,6 +233,17 @@ static void*serve(void*p){ int s=(int)(long)p; DMsg*m=new DMsg; Snd*snd=nullptr;
     }
     for(int i=0;i<n;i++)close(fds[i]);
     break;
+  } else if(m->type==D_MALEMONY_CAPS){
+    for(int i=0;i<n;i++)close(fds[i]);
+    DMsg caps{};caps.type=D_MALEMONY_CAPS;
+    if(!n&&!access("/dev/hvgr0",6)){
+      void*lib=dlopen("libmalemony.so",2);
+      auto probe=lib?(void(*)(DMsg*))dlsym(lib,"malemony_caps"):nullptr;
+      if(probe)probe(&caps);
+      if(lib)dlclose(lib);
+    }
+    put(s,caps,D_HEAD,-1);
+    break;
   } else if(m->type==D_MALEMONY_GLES){
     if(!n&&!access("/dev/hvgr0",6)){
       void*lib=dlopen("libmalemony.so",2);

@@ -43,7 +43,9 @@ static VkResult build(Guest* g,const VkGraphicsPipelineCreateInfo& ci,Program& p
     auto v=ci.pVertexInputState;auto a=ci.pInputAssemblyState;
     auto r=ci.pRasterizationState;auto m=ci.pMultisampleState;
     auto b=ci.pColorBlendState;auto w=ci.pViewportState;
-    if(ci.flags||ci.pNext||ci.stageCount!=2||!ci.renderPass||ci.subpass||!ci.layout||
+    constexpr u32 hints=VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT|VK_PIPELINE_CREATE_ALLOW_DERIVATIVES_BIT|
+                        VK_PIPELINE_CREATE_DERIVATIVE_BIT;
+    if((ci.flags&~hints)||ci.pNext||ci.stageCount!=2||!ci.renderPass||ci.subpass||!ci.layout||
        !v||!a||!r||!m||!b||!w||a->primitiveRestartEnable||r->depthClampEnable||
        r->rasterizerDiscardEnable||r->polygonMode||r->depthBiasEnable||r->lineWidth!=1||
        m->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT||m->sampleShadingEnable||
@@ -56,12 +58,10 @@ static VkResult build(Guest* g,const VkGraphicsPipelineCreateInfo& ci,Program& p
     auto blend=*b->pAttachments;
     geo.topology=a->topology;geo.cull=r->cullMode;geo.front=r->frontFace;geo.mask=blend.colorWriteMask;
     if(blend.blendEnable){
-        if(blend.colorBlendOp||blend.alphaBlendOp||blend.srcAlphaBlendFactor!=VK_BLEND_FACTOR_ONE||
-           blend.dstColorBlendFactor!=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA||
-           blend.dstAlphaBlendFactor!=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)return VK_ERROR_FEATURE_NOT_PRESENT;
-        if(blend.srcColorBlendFactor==VK_BLEND_FACTOR_SRC_ALPHA)geo.blend=1;
-        else if(blend.srcColorBlendFactor==VK_BLEND_FACTOR_ONE)geo.blend=2;
-        else return VK_ERROR_FEATURE_NOT_PRESENT;
+        geo.blend=1;geo.srcColor=blend.srcColorBlendFactor;geo.dstColor=blend.dstColorBlendFactor;
+        geo.srcAlpha=blend.srcAlphaBlendFactor;geo.dstAlpha=blend.dstAlphaBlendFactor;
+        geo.colorOp=blend.colorBlendOp;geo.alphaOp=blend.alphaBlendOp;
+        memcpy(geo.constants,b->blendConstants,sizeof geo.constants);
     }
     if(v->vertexBindingDescriptionCount||v->vertexAttributeDescriptionCount){
         if(v->vertexBindingDescriptionCount!=1||v->vertexAttributeDescriptionCount!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
@@ -80,12 +80,14 @@ static VkResult build(Guest* g,const VkGraphicsPipelineCreateInfo& ci,Program& p
     }
     if(!p.dynamicView){if(!w->pViewports)return VK_ERROR_FEATURE_NOT_PRESENT;p.view=*w->pViewports;}
     if(!p.dynamicClip){if(!w->pScissors)return VK_ERROR_FEATURE_NOT_PRESENT;p.clip=*w->pScissors;}
+    const VkSpecializationInfo* specs[2]{};
     Slot* stages[2]{};
     for(u32 j=0;j<2;j++){
         auto& s=ci.pStages[j];
-        if(s.flags||s.pNext||s.pSpecializationInfo||strcmp(s.pName,"main")||
+        if(s.flags||s.pNext||!s.pName||strcmp(s.pName,"main")||
            (s.stage!=VK_SHADER_STAGE_VERTEX_BIT&&s.stage!=VK_SHADER_STAGE_FRAGMENT_BIT))
             return VK_ERROR_FEATURE_NOT_PRESENT;
+        specs[s.stage==VK_SHADER_STAGE_FRAGMENT_BIT]=s.pSpecializationInfo;
         stages[s.stage==VK_SHADER_STAGE_FRAGMENT_BIT]=g->find(g->modules,u64(s.module));
     }
     if(!stages[0]||!stages[1])return VK_ERROR_FEATURE_NOT_PRESENT;
@@ -94,6 +96,30 @@ static VkResult build(Guest* g,const VkGraphicsPipelineCreateInfo& ci,Program& p
     p.vs=stages[0]->size;p.fs=stages[1]->size;
     memcpy(p.code,stages[0]->data,p.vs);
     memcpy(p.code+p.vs,stages[1]->data,p.fs);
+    // Replace scalar defaults in the private module copy before host validation.
+    // descriptors() has already bounded instruction lengths and the ID space.
+    for(u32 stage=0;stage<2;stage++)if(auto spec=specs[stage]){
+        auto code=(u32*)(p.code+(stage?p.vs:0));
+        u32 words=stages[stage]->size/4;
+        if(spec->mapEntryCount>256||(spec->mapEntryCount&&(!spec->pMapEntries||!spec->pData)))return VK_ERROR_FEATURE_NOT_PRESENT;
+        for(u32 k=0;k<spec->mapEntryCount;k++){
+            auto& entry=spec->pMapEntries[k];
+            if(entry.size!=4||entry.offset>spec->dataSize||entry.size>spec->dataSize-entry.offset)return VK_ERROR_FEATURE_NOT_PRESENT;
+            u32 value,id=0;
+            memcpy(&value,(const u8*)spec->pData+entry.offset,4);
+            for(u32 i=5;i<words;){
+                auto op=code+i;
+                u32 n=op[0]>>16,kind=op[0]&65535;
+                if(kind==71&&n==4&&op[2]==1&&op[3]==entry.constantID)id=op[1];
+                if(id&&n>=3&&op[2]==id){
+                    if(kind==50&&n==4){op[3]=value;id=0;break;}
+                    if((kind==48||kind==49)&&n==3){op[0]=(3u<<16)|(value?48u:49u);id=0;break;}
+                }
+                i+=n;
+            }
+            if(id)return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+    }
     return VK_SUCCESS;
 }
 static VkResult pipelines(VkDevice d,VkPipelineCache cache,u32 n,const VkGraphicsPipelineCreateInfo* ci,
@@ -117,6 +143,12 @@ static VkResult pipelines(VkDevice d,VkPipelineCache cache,u32 n,const VkGraphic
                     c.pInputAssemblyState?unsigned(c.pInputAssemblyState->topology):0,
                     c.pDynamicState?c.pDynamicState->dynamicStateCount:0);
                 trace("unsupported pipeline",detail);
+                auto b=c.pColorBlendState;auto ms=c.pMultisampleState;
+                snprintf(detail,sizeof detail,"attachments%u_samples%u_next%u_stages%u_pass%u_spec%u",
+                    b?b->attachmentCount:0,ms?unsigned(ms->rasterizationSamples):0,
+                    c.pNext?unsigned(((VkBaseInStructure*)c.pNext)->sType):0,c.stageCount,!!c.renderPass,
+                    unsigned(c.stageCount==2&&(c.pStages[0].pSpecializationInfo||c.pStages[1].pSpecializationInfo)));
+                trace("pipeline state",detail);
             }
 #endif
             delete p;return r;

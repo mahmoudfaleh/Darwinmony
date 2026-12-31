@@ -37,7 +37,7 @@ static const VkExtensionProperties deviceExt[]={
     {"VK_KHR_get_memory_requirements2",1},{"VK_KHR_bind_memory2",1},
     {"VK_KHR_dedicated_allocation",3},{"VK_KHR_external_semaphore",1},{"VK_KHR_external_semaphore_fd",1},
     {"VK_KHR_maintenance1",2},{"VK_KHR_maintenance2",1},{"VK_KHR_maintenance3",1},
-    {"VK_KHR_sampler_ycbcr_conversion",14},{"VK_KHR_timeline_semaphore",2}};
+    {"VK_KHR_sampler_ycbcr_conversion",14},{"VK_KHR_timeline_semaphore",2},{"VK_EXT_descriptor_indexing",2}};
 template<unsigned N> bool supported(const VkExtensionProperties (&available)[N],u32 n,const char*const* names){
     for(u32 i=0;i<n;i++){
         bool found=false;
@@ -150,7 +150,7 @@ struct Program {
         }
         return true;
     }
-    u8 code[8*MaxShaderWords];
+    alignas(4) u8 code[8*MaxShaderWords];
     VkViewport view;
     VkRect2D clip;
     bool dynamicView,dynamicClip;
@@ -234,7 +234,7 @@ struct DrawState {
             trace("error: unsupported draw range");
             return VK_ERROR_FEATURE_NOT_PRESENT;
         }
-        TextureSource sources[2]{};
+        TextureSource sources[2]{},entries[MaxTable]{};
         const u8* blocks[MaxBlocks]{};
         for(u32 i=0;i<p->layout.count;i++){
             auto& layout=p->layout.sets[i];
@@ -244,8 +244,22 @@ struct DrawState {
             for(u32 j=0;j<layout.count;j++){
                 if(!(p->used[i]&(1u<<j)))continue;
                 if(layout.tableSize&&layout.bindings[j]==layout.tableBinding){
-                    trace("error: shader requires unsupported sampler array");
-                    return VK_ERROR_FEATURE_NOT_PRESENT;
+                    if(geo.tableCount||set->length>layout.tableSize)return VK_ERROR_FEATURE_NOT_PRESENT;
+                    geo.tableSet=i;geo.tableBinding=layout.tableBinding;geo.tableCount=layout.tableSize;
+                    for(u32 k=0;k<set->length;k++){
+                        if(!set->table[k])continue;
+                        auto& src=entries[k];
+                        auto image=guest(p->device)->image(set->table[k]);
+                        if(!image)continue; // Partially bound sets may retain unused, expired views.
+                        src.image=image;src.base=guest(p->device)->pixels(image,src.pitch);
+                        if(!src.base||set->tableSamplers[k]>=384)return VK_ERROR_FEATURE_NOT_PRESENT;
+                        auto& entry=geo.table[k];
+                        entry.w=image->w>MaxEdge?MaxEdge:image->w;
+                        entry.h=image->h>MaxEdge?MaxEdge:image->h;
+                        entry.sampler=set->tableSamplers[k];
+                    }
+                    if(!geo.tableBytes()){trace("error: no resident textures in sampler array");return VK_ERROR_FEATURE_NOT_PRESENT;}
+                    continue;
                 }
                 if(blockType(layout.types[j])){
                     auto& info=set->buffers[j];
@@ -285,6 +299,11 @@ struct DrawState {
                 if(im.w>1){im.w=(im.w+1)/2;reduced=true;}
                 if(im.h>1){im.h=(im.h+1)/2;reduced=true;}
             }
+            for(u32 i=0;i<geo.tableCount;i++){
+                auto& im=geo.table[i];
+                if(im.w>1){im.w=(im.w+1)/2;reduced=true;}
+                if(im.h>1){im.h=(im.h+1)/2;reduced=true;}
+            }
             if(!reduced){trace("error: program packet too large");return VK_ERROR_FEATURE_NOT_PRESENT;}
         }
         auto packet=(Upload*)malloc(sizeof(Upload));
@@ -308,6 +327,10 @@ struct DrawState {
             auto n=geo.images[i].w*geo.images[i].h*4;
             if(!n)continue;
             sources[i].pack(ptr,geo.images[i].w,geo.images[i].h);ptr+=n;
+        }
+        for(u32 i=0;i<geo.tableCount;i++){
+            auto t=geo.table[i];
+            if(t.w){entries[i].pack(ptr,t.w,t.h);ptr+=t.w*t.h*4;}
         }
         for(u32 i=0;i<geo.blocks;i++){
             auto n=geo.buffers[i].bytes;

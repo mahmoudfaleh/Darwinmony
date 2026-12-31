@@ -80,7 +80,7 @@ before reporting success. With the extensions available in V14 the local
 loader test resolved 13, missing `vkImportSemaphoreFdKHR` and
 `vkGetSemaphoreFdKHR`. V15 resolves all 15 locally.
 
-Look for `Renderer device functions 15/15` in the GPU driver log. Stage 14
+Look for `Renderer device functions 16/16` in the GPU driver log. Stage 14
 identifies missing functions by name and stage 15 indicates a missing
 queue2 lookup. This probe runs in its own process. A pass cannot establish
 that the real renderer finished initializing. The runtime records whether
@@ -290,3 +290,41 @@ The native regression test submits two passes over separate sockets and
 checks pixels inside and outside a partial clear after a LOAD pass.
 It uses a mock OHOS window and software Vulkan. The hardware compositor
 and the firmware boot still require a MatePad test.
+
+### Malemony V27 — texture arrays and the V26 crash
+
+The V26 archive ending in 1822 shows bootComplete=true and frameSeen=false.
+The active runtime repeatedly reports a null call with the same return
+address in libddgr.z.so. The crash handler reports file offsets. Mapping
+0x1b2254 through the executable segment of the matching firmware leads to
+the return address 0x1b3254 in CommandBuilderBase::CopyImage. The preceding
+indirect call has the arguments of vkCmdCopyImage, including transfer
+layouts 6 and 7. V26 had no dispatch entry for that command. This strongly
+implicates the missing entry. A successful boot on hardware remains to be
+verified.
+
+V27 checks 16 device entry points and implements two-dimensional color
+copies between CPU-accessible guest images with matching texel sizes.
+Copies observe row pitch, subrectangle bounds and command order between
+passes. Unsupported endpoints, including GPU-only display targets, cause
+a recording error. The bridge also accepts transient color allocations
+with usage 208, fractional or flipped viewports, scalar 32-bit shader
+specialization values and independent RGB and alpha blend factors.
+
+At instance creation the guest queries the host without allocating a
+display image. Look for "host sampler capabilities" in malemony.log.
+The four fields report descriptor capacity, dynamic indexing, nonuniform
+indexing and runtime arrays. Each pipeline can use one combined 2D
+sampler array with up to 512 slots within host limits. Written slots are
+read at submission time. The host fills unused slots with a resident
+texture to keep its descriptors valid. Applications must only index
+populated slots. The transport still reduces texture resolution to fit
+the packet budget. Multiple large textures can lose detail.
+
+The native tests check actual pixels on software Vulkan for a late
+descriptor write at slot 511, specialization and push constants, and
+nonuniform sampling of slots 3 and 511 in one draw. They exercise a
+low ordinary sampler limit using the host update-after-bind path.
+The V26 trace also shows a rejected two-attachment pass starting with
+R8 and graphics pipeline failures. Multiple color attachments and
+offscreen R8 framebuffers remain outside this release's rendering path.

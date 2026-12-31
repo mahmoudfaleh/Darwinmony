@@ -14,7 +14,14 @@ static const uint32_t inputFragment[]={
 static const uint32_t blockVertex[]={
 #include "../native/malevk/blocks.vert.inc"
 };
+static const uint32_t tableFragment[]={
+#include "../native/malevk/table.frag.inc"
+};
+static const uint32_t runtimeFragment[]={
+#include "../native/malevk/runtime.frag.inc"
+};
 struct MeshTest {
+    VkShaderStageFlags pushStages=VK_SHADER_STAGE_VERTEX_BIT;
     PFN_vkDestroyPipeline callDestroyPipeline;
     PFN_vkDestroyPipelineLayout callDestroyPipelineLayout;
     PFN_vkDestroyBuffer callDestroyBuffer;
@@ -39,7 +46,8 @@ struct MeshTest {
     VkPipelineLayout layout;
     VkBuffer buffer;
     VkDeviceMemory memory;
-    explicit MeshTest(VkDevice device,VkRenderPass pass,PFN_vkGetDeviceProcAddr get,VkDescriptorSetLayout sample=nullptr,bool feedback=false,bool blocks=false):d(device){
+    explicit MeshTest(VkDevice device,VkRenderPass pass,PFN_vkGetDeviceProcAddr get,VkDescriptorSetLayout sample=nullptr,bool feedback=false,bool blocks=false,int array=0):d(device){
+        if(array==1)pushStages|=VK_SHADER_STAGE_FRAGMENT_BIT;
 #define LOAD(n) call##n=(PFN_vk##n)get(d,"vk" #n);assert(call##n);
         LOAD(DestroyPipeline)
         LOAD(DestroyPipelineLayout)
@@ -66,11 +74,17 @@ struct MeshTest {
         sm.codeSize=blocks?sizeof(blockVertex):sizeof(meshVertex);sm.pCode=blocks?blockVertex:meshVertex;
         assert(!callCreateShaderModule(d,&sm,nullptr,&modules[0]));
         sm.codeSize=blocks?sizeof(meshFragment):feedback?sizeof(inputFragment):sample?sizeof(sampledFragment):sizeof(meshFragment);sm.pCode=blocks?meshFragment:feedback?inputFragment:sample?sampledFragment:meshFragment;
+        if(array==1){sm.codeSize=sizeof tableFragment;sm.pCode=tableFragment;}
+        if(array==2){sm.codeSize=sizeof runtimeFragment;sm.pCode=runtimeFragment;}
         assert(!callCreateShaderModule(d,&sm,nullptr,&modules[1]));
         VkPipelineShaderStageCreateInfo stages[2]={
             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,modules[0],"main"},
             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,modules[1],"main"}};
-        VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT,0,16};
+        uint32_t selected=511;
+        VkSpecializationMapEntry entry{9,0,4};
+        VkSpecializationInfo spec{1,&entry,4,&selected};
+        if(array==1)stages[1].pSpecializationInfo=&spec;
+        VkPushConstantRange range{pushStages,0,16};
         VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,nullptr,0,0,nullptr,1,&range};
         // The block shaders never access set 1. Leave it unbound.
         VkDescriptorSetLayout layouts[]={sample,sample};
@@ -83,13 +97,18 @@ struct MeshTest {
         ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
         VkViewport view{0,0,256,128,0,1};
         VkRect2D clip{{0,0},{256,128}};
-        if(sample)clip={{128,0},{128,128}};
+        if(sample&&!array)clip={{128,0},{128,128}};
         VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,nullptr,0,1,&view,1,&clip};
         VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
         rs.lineWidth=1;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
         VkPipelineColorBlendAttachmentState blend{};blend.colorWriteMask=15;
+        if(array){
+            blend.blendEnable=VK_TRUE;
+            blend.srcColorBlendFactor=blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
+            blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;
+        }
         VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
         cb.attachmentCount=1;cb.pAttachments=&blend;
         VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
@@ -122,10 +141,10 @@ struct MeshTest {
         callCmdBindVertexBuffers(cmd,0,1,&buffer,&off);
         callCmdBindIndexBuffer(cmd,buffer,0,VK_INDEX_TYPE_UINT16);
         float red[]={1,0,0,1},green[]={0,1,0,1};
-        callCmdPushConstants(cmd,layout,1,0,16,red);
+        callCmdPushConstants(cmd,layout,pushStages,0,16,red);
         callCmdDraw(cmd,4,2,1,3);
         if(sampled)green[0]=green[2]=1;
-        callCmdPushConstants(cmd,layout,1,0,16,green);
+        callCmdPushConstants(cmd,layout,pushStages,0,16,green);
         callCmdDrawIndexed(cmd,4,2,1,1,3);
     }
     ~MeshTest(){

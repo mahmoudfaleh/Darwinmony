@@ -5,7 +5,7 @@
 // One complete render pass per SOCK_SEQPACKET record.
 // No pointers, native handles or driver-specific structures cross the wire.
 namespace malevk {
-enum Opcode : u32 { Begin=1, Bind, Viewport, Scissor, Push, Draw, End, DrawArrays, DrawIndexed, ProgramPush, ProgramPushHigh };
+enum Opcode : u32 { Begin=1, Bind, Viewport, Scissor, Push, Draw, End, DrawArrays, DrawIndexed, ProgramPush, ProgramPushHigh, FloatViewport };
 constexpr u32 MaxPrograms=8;
 constexpr u32 Magic=0x314b564d, MaxOps=128;
 struct Op { u32 code; u32 data[16]; };
@@ -34,6 +34,14 @@ inline bool valid(const Batch& b,u32 bytes,u32 w,u32 h){
             if((d[5]|d[6]|d[7]|d[8])&&!validArea(d[5],d[6],d[7],d[8],w,h))return false;
             break;
         case Bind: if(!d[0]||d[0]>MaxPrograms)return false; state|=1; break;
+        case FloatViewport:{
+            float v[6];memcpy(v,d,sizeof v);
+            auto bound=[](float x){return x>=-16384&&x<=16384;};
+            if(!bound(v[0])||!bound(v[1])||!bound(v[2])||!bound(v[3])||v[2]<=0||!v[3]||
+               !bound(v[0]+v[2])||!bound(v[1]+v[3])||
+               !(v[4]>=0&&v[4]<=1&&v[5]>=0&&v[5]<=1))return false;
+            state|=2;break;
+        }
         case Viewport:
             if(!validArea(d[0],d[1],d[2],d[3],w,h))return false;
             state|=2;break;

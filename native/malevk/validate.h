@@ -8,7 +8,14 @@ namespace malevk {
 // actual guest numbers, including holes, when building host descriptor sets.
 struct ShaderLayout {
     struct Slot {u32 set,binding,stages;bool input;};
-    Slot slots[2]{};
+    Slot slots[2]{},table{};
+    u32 length=0;
+    bool nonUniform=false,runtime=false;
+    bool array(u32 set,u32 binding,u32 stage,u32 size){
+        if(!length||table.set!=set||table.binding!=binding||size>length||(table.stages&stage))return false;
+        table.stages|=stage;
+        return true;
+    }
     Geometry::Block buffers[MaxBlocks]{};
     u32 stages[MaxBlocks]{},blocks=0;
     bool block(u32 set,u32 binding,u32 type,u32 stage){
@@ -61,7 +68,11 @@ struct ShaderLayout {
             auto p=code+i;
             u32 n=p[0]>>16;
             switch(p[0]&65535){
-            case 17:ok=p[1]==1||(fragment&&p[1]==40);break; // Shader capability
+            case 17:
+                if(p[1]==5301||p[1]==5307)nonUniform=true;
+                else if(p[1]==5302)runtime=true;
+                else ok=p[1]==1||p[1]==29||(fragment&&p[1]==40);
+                break;
             case 15:
                 ok=!entry && p[1]==(fragment?4u:0u) && !strcmp((const char*)(p+3),"main");
                 entry=true;break;
@@ -93,9 +104,16 @@ struct ShaderLayout {
                 }
                 break;
             case 43:if(n==4)ids[p[2]].constant=p[3];break;
+            case 29: // OpTypeRuntimeArray
+                if(ids[p[2]].kind==2)ids[p[1]].kind=4;
+                break;
             case 28:{
                 auto& a=ids[p[1]];
                 u32 len=ids[p[3]].constant,sz=ids[p[2]].size;
+                if(ids[p[2]].kind==2){
+                    if(!len||len>MaxTable){ok=false;break;}
+                    a.kind=4;a.constant=len;
+                }
                 if(len&&len<=16&&sz&&a.stride>=sz&&a.stride<=128)a.size=(len-1)*a.stride+sz;
                 break;
             }
@@ -123,6 +141,11 @@ struct ShaderLayout {
                 auto& type=ids[ids[p[1]].element];
                 switch(p[3]){
                 case 0:
+                    if(type.kind==4){
+                        ok=v.set&&v.binding&&array(v.set-1,v.binding-1,
+                            fragment?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT,type.constant);
+                        break;
+                    }
                     ok=v.set && v.binding && (type.kind==2||(type.kind==3&&v.inputIndex==1)) && add(v.set-1,v.binding-1,
                         fragment?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT,type.kind==3);
                     break;
@@ -166,6 +189,7 @@ struct ShaderLayout {
         if(u.magic==ProgramMagic){
             memcpy(&g,u.data+(u.vsBytes+u.fsBytes)/4,sizeof g);
             components=g.components;
+            table={g.tableSet,g.tableBinding,0,false};length=g.tableCount;
             blocks=g.blocks;
             for(u32 i=0;i<blocks;i++)buffers[i]=g.buffers[i];
         }
@@ -175,7 +199,8 @@ struct ShaderLayout {
             return count==u.count();
         }
         for(u32 i=0;i<blocks;i++)if(stages[i]&&sets<=buffers[i].set)sets=buffers[i].set+1;
-        if(count!=g.samples)return false;
+        if(count!=g.samples||bool(length)!=bool(table.stages))return false;
+        if(length&&sets<=table.set)sets=table.set+1;
         for(u32 i=0;i<count;i++)
             if(slots[i].input!=(!g.images[i].w)||slots[i].set!=g.images[i].set||slots[i].binding!=g.images[i].binding)return false;
         return true;

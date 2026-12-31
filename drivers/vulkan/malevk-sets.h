@@ -5,7 +5,7 @@ static bool blockType(u32 t){
     return t==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER||t==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 }
 // DDGR uses one partially bound image table alongside scalar descriptors.
-constexpr u32 TableLimit=512;
+constexpr u32 TableLimit=malevk::MaxTable;
 struct SetLayout {
     u32 tableSize=0,tableBinding=0;
     bool variable=false;

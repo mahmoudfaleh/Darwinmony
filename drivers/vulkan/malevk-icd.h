@@ -2,7 +2,24 @@
 // Opt-in virtual ICD. Instance and device lifetimes are independent of display buffers.
 #include <vulkan/vk_icd.h>
 namespace discovery {
-struct Physical { VK_LOADER_DATA dispatch; };
+struct Physical { VK_LOADER_DATA dispatch; u32 flags,limit; };
+static void queryCaps(Physical& target,int s){
+    if(s<0)return;
+    timeval timeout{2,0};
+    setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof timeout);
+    DMsg msg{};msg.type=D_MALEMONY_CAPS;
+    if(d_send(s,msg,D_HEAD,nullptr,0)&&d_recv(s,msg,nullptr)&&msg.type==D_MALEMONY_CAPS&&msg.size>=2){
+        target.flags=msg.n;
+        target.limit=msg.size>malevk::MaxTable?malevk::MaxTable:u32(msg.size);
+#ifdef MALEVK_GUEST_LOG
+        char detail[64];
+        snprintf(detail,sizeof detail,"slots%u_dynamic%u_nonuniform%u_runtime%u",target.limit,
+            !!(target.flags&D_DYNAMIC),!!(target.flags&D_NONUNIFORM),!!(target.flags&D_RUNTIME));
+        wsi::trace("host sampler capabilities",detail);
+#endif
+    }else wsi::trace("host sampler capability query unavailable");
+    close(s);
+}
 struct Instance { VK_LOADER_DATA dispatch; Physical target; };
 static VkResult VKAPI_CALL create(const VkInstanceCreateInfo* ci,const VkAllocationCallbacks* cb,VkInstance* out){
     wsi::trace("creating instance");
@@ -13,6 +30,7 @@ static VkResult VKAPI_CALL create(const VkInstanceCreateInfo* ci,const VkAllocat
     if(!i)return VK_ERROR_OUT_OF_HOST_MEMORY;
     set_loader_magic_value(i);
     set_loader_magic_value(&i->target);
+    queryCaps(i->target,d_connect());
     wsi::trace("instance created");
     *out=VkInstance(i);
     return VK_SUCCESS;
@@ -40,20 +58,21 @@ static void VKAPI_CALL properties(VkPhysicalDevice handle,VkPhysicalDeviceProper
     *out={};out->apiVersion=VK_API_VERSION_1_0;
     out->deviceType=VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU;
     strcpy(out->deviceName,"Malemony display bridge");
-    (void)handle;
+    auto physical=(Physical*)handle;
+    u32 capacity=physical&&physical->limit?physical->limit:2;
     out->limits.maxImageDimension2D=16384;
     out->limits.maxFramebufferWidth=16384;out->limits.maxFramebufferHeight=16384;
     out->limits.maxMemoryAllocationCount=HeapSlots;
     out->limits.maxPushConstantsSize=128;
-    out->limits.maxPerStageDescriptorSamplers=2;
+    out->limits.maxPerStageDescriptorSamplers=capacity;
     out->limits.maxBoundDescriptorSets=4;
     auto& l=out->limits;
     // The bridge matches up to 16 vec4 locations between shader stages.
     l.maxVertexOutputComponents=l.maxFragmentInputComponents=64;
     l.maxDescriptorSetStorageBuffers=l.maxPerStageDescriptorStorageBuffers=malevk::MaxBlocks;
     l.maxDescriptorSetUniformBuffers=l.maxPerStageDescriptorUniformBuffers=malevk::MaxBlocks;
-    l.maxDescriptorSetSamplers=l.maxPerStageDescriptorSampledImages=l.maxDescriptorSetSampledImages=2;
-    l.maxPerStageResources=malevk::MaxBindings;
+    l.maxDescriptorSetSamplers=l.maxPerStageDescriptorSampledImages=l.maxDescriptorSetSampledImages=capacity;
+    l.maxPerStageResources=malevk::MaxBindings+capacity-2;
     l.maxStorageBufferRange=malevk::StorageBytes;l.maxUniformBufferRange=malevk::UniformBytes;
     l.maxPerStageDescriptorInputAttachments=l.maxDescriptorSetInputAttachments=1;
     l.maxVertexInputAttributes=l.maxVertexInputBindings=1;
@@ -62,7 +81,7 @@ static void VKAPI_CALL properties(VkPhysicalDevice handle,VkPhysicalDeviceProper
     l.maxColorAttachments=l.maxFragmentOutputAttachments=l.maxFramebufferLayers=1;
     l.framebufferColorSampleCounts=VK_SAMPLE_COUNT_1_BIT;
     l.maxViewports=1;l.maxViewportDimensions[0]=l.maxViewportDimensions[1]=16384;
-    l.viewportBoundsRange[1]=16384;l.lineWidthRange[0]=l.lineWidthRange[1]=1;
+    l.viewportBoundsRange[0]=-16384;l.viewportBoundsRange[1]=16384;l.lineWidthRange[0]=l.lineWidthRange[1]=1;
     l.minMemoryMapAlignment=alignof(max_align_t);l.nonCoherentAtomSize=1;
     l.minUniformBufferOffsetAlignment=l.minStorageBufferOffsetAlignment=16;
     l.minTexelBufferOffsetAlignment=16;
@@ -80,7 +99,25 @@ static void VKAPI_CALL memory(VkPhysicalDevice,VkPhysicalDeviceMemoryProperties*
     p->memoryTypes[0]={VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT|VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT|VK_MEMORY_PROPERTY_HOST_CACHED_BIT,0};
     p->memoryHeaps[0]={HeapBytes,VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
 }
-static void VKAPI_CALL features(VkPhysicalDevice,VkPhysicalDeviceFeatures* p){*p={};}
+static void VKAPI_CALL features(VkPhysicalDevice d,VkPhysicalDeviceFeatures* p){
+    *p={};
+    p->shaderSampledImageArrayDynamicIndexing=d&&(((Physical*)d)->flags&D_DYNAMIC);
+}
+static void indexingFeatures(VkPhysicalDevice d,VkPhysicalDeviceDescriptorIndexingFeatures& p){
+    auto flags=d?((Physical*)d)->flags:0;
+    p.shaderSampledImageArrayNonUniformIndexing=!!(flags&D_NONUNIFORM);
+    p.runtimeDescriptorArray=!!(flags&D_RUNTIME);
+    p.descriptorBindingPartiallyBound=p.descriptorBindingVariableDescriptorCount=1;
+    p.descriptorBindingSampledImageUpdateAfterBind=p.descriptorBindingUpdateUnusedWhilePending=1;
+    p.descriptorBindingStorageBufferUpdateAfterBind=p.descriptorBindingUniformBufferUpdateAfterBind=1;
+}
+static bool coreSupported(VkPhysicalDevice d,VkPhysicalDeviceFeatures requested){
+    VkPhysicalDeviceFeatures allowed{};
+    features(d,&allowed);
+    if(allowed.shaderSampledImageArrayDynamicIndexing)requested.shaderSampledImageArrayDynamicIndexing=0;
+    VkPhysicalDeviceFeatures zero{};
+    return !memcmp(&requested,&zero,sizeof zero);
+}
 static void VKAPI_CALL formats(VkPhysicalDevice,VkFormat format,VkFormatProperties* p){
     *p={};
     if(malevk::vertexType(format).bytes)p->bufferFeatures=VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
@@ -97,7 +134,7 @@ static VkResult VKAPI_CALL image(VkPhysicalDevice,VkFormat f,VkImageType t,VkIma
         return VK_SUCCESS;
     }
     if(!wsi::storageFormat(f)||t!=VK_IMAGE_TYPE_2D||(tiling!=VK_IMAGE_TILING_LINEAR&&tiling!=VK_IMAGE_TILING_OPTIMAL)||
-       !usage||(usage&~wsi::rgbaUsage)||flags||
+       !wsi::validUsage(usage)||flags||
        ((usage&VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)&&(tiling!=VK_IMAGE_TILING_OPTIMAL||!wsi::colorUsage(usage))))return VK_ERROR_FORMAT_NOT_SUPPORTED;
     u32 limit=wsi::storageEdge(tiling,usage);
     *p={{limit,limit,1},1,1,VK_SAMPLE_COUNT_1_BIT,limit*limit*4};
@@ -105,7 +142,6 @@ static VkResult VKAPI_CALL image(VkPhysicalDevice,VkFormat f,VkImageType t,VkIma
 }
 static void VKAPI_CALL sparse(VkPhysicalDevice,VkFormat,VkImageType,VkSampleCountFlagBits,VkImageUsageFlags,
         VkImageTiling,u32* n,VkSparseImageFormatProperties*){*n=0;}
-// Core fields only. No optional pNext features are advertised.
 // The firmware passes queried feature structures back unchanged. Limit reads
 // and writes to the defined VkBool32 fields, leaving pNext and padding alone.
 static size_t featureBytes(VkStructureType type){
@@ -125,13 +161,27 @@ static void features2(VkPhysicalDevice d,VkPhysicalDeviceFeatures2* p){
     for(auto q=(VkBaseOutStructure*)p->pNext;q;q=q->pNext)
         if(q->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES)
             ((VkPhysicalDeviceTimelineSemaphoreFeatures*)q)->timelineSemaphore=VK_TRUE;
-        else if(auto n=featureBytes(q->sType))memset((u8*)q+sizeof(*q),0,n);
+        else if(auto n=featureBytes(q->sType)){
+            memset((u8*)q+sizeof(*q),0,n);
+            if(q->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES)
+                indexingFeatures(d,*(VkPhysicalDeviceDescriptorIndexingFeatures*)q);
+        }
 }
 static void properties2(VkPhysicalDevice d,VkPhysicalDeviceProperties2* p){
     properties(d,&p->properties);
     for(auto q=(VkBaseOutStructure*)p->pNext;q;q=q->pNext){
         if(q->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_PROPERTIES)
             ((VkPhysicalDeviceTimelineSemaphoreProperties*)q)->maxTimelineSemaphoreValueDifference=UINT64_MAX;
+        if(q->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES){
+            auto& v=*(VkPhysicalDeviceDescriptorIndexingProperties*)q;
+            auto next=v.pNext;v={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES,next};
+            v.maxUpdateAfterBindDescriptorsInAllPools=65536;
+            v.maxPerStageDescriptorUpdateAfterBindSamplers=v.maxDescriptorSetUpdateAfterBindSamplers=
+            v.maxPerStageDescriptorUpdateAfterBindSampledImages=v.maxDescriptorSetUpdateAfterBindSampledImages=p->properties.limits.maxDescriptorSetSamplers;
+            v.maxPerStageDescriptorUpdateAfterBindStorageBuffers=v.maxDescriptorSetUpdateAfterBindStorageBuffers=
+            v.maxPerStageDescriptorUpdateAfterBindUniformBuffers=v.maxDescriptorSetUpdateAfterBindUniformBuffers=malevk::MaxBlocks;
+            v.maxPerStageUpdateAfterBindResources=p->properties.limits.maxPerStageResources;
+        }
         if(q->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES){
             auto props=(VkPhysicalDeviceMaintenance3Properties*)q;
             props->maxPerSetDescriptors=malevk::MaxBindings+wsi::TableLimit-1;
@@ -173,11 +223,18 @@ static VkResult VKAPI_CALL createDevice(VkPhysicalDevice handle,const VkDeviceCr
         return VK_ERROR_INITIALIZATION_FAILED;
     if(!wsi::supported(wsi::deviceExt,ci->enabledExtensionCount,ci->ppEnabledExtensionNames))return VK_ERROR_EXTENSION_NOT_PRESENT;
     VkPhysicalDeviceFeatures none{};
-    if(ci->pEnabledFeatures&&memcmp(ci->pEnabledFeatures,&none,sizeof none)){wsi::trace("error: unsupported core features");return VK_ERROR_FEATURE_NOT_PRESENT;}
+    if(ci->pEnabledFeatures&&!coreSupported(handle,*ci->pEnabledFeatures)){wsi::trace("error: unsupported core features");return VK_ERROR_FEATURE_NOT_PRESENT;}
     for(auto p=(const VkBaseInStructure*)ci->pNext;p;p=p->pNext){
         if(p->sType==VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO)continue;
         if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2&&
-           !memcmp(&((const VkPhysicalDeviceFeatures2*)p)->features,&none,sizeof none))continue;
+           coreSupported(handle,((const VkPhysicalDeviceFeatures2*)p)->features))continue;
+        if(p->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES){
+            VkPhysicalDeviceDescriptorIndexingFeatures allowed{};
+            indexingFeatures(handle,allowed);
+            for(size_t i=sizeof(*p);i<sizeof(*p)+featureBytes(p->sType);i++)
+                if(((const u8*)p)[i]&&!((const u8*)&allowed)[i])return VK_ERROR_FEATURE_NOT_PRESENT;
+            continue;
+        }
         // HarmonyOS 7 inserts a private hint between synchronization2 and YCbCr.
         // It is not a request for an advertised Vulkan feature.
         if(u32(p->sType)==0x7fffffda)continue;

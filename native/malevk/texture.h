@@ -36,10 +36,12 @@ struct Texture {
         }
         return VK_ERROR_FEATURE_NOT_PRESENT;
     }
-    VkResult init(VkDevice d,const VkPhysicalDeviceMemoryProperties& mp,const Upload& u,u32 index,const Geometry& geo){
+    VkResult init(VkDevice d,const VkPhysicalDeviceMemoryProperties& mp,const Upload& u,u32 index,const Geometry& geo,const u32* entry=nullptr){
         dev=d; w=u.width; h=u.height;
         auto src=u.data+(u.vsBytes+u.fsBytes)/4;
-        if(u.magic==ProgramMagic){
+        if(entry){
+            src=entry;w=geo.table[index].w;h=geo.table[index].h;
+        }else if(u.magic==ProgramMagic){
             src+=(sizeof(geo)+geo.vertices+geo.indices)/4;
             for(u32 i=0;i<index;i++)src+=geo.images[i].w*geo.images[i].h;
             w=geo.images[index].w;h=geo.images[index].h;
@@ -73,7 +75,7 @@ struct Texture {
         VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         si.addressModeU=si.addressModeV=si.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         if(u.magic==ProgramMagic){
-            u32 mode=geo.images[index].sampler;
+            u32 mode=entry?geo.table[index].sampler:geo.images[index].sampler;
             si.magFilter=VkFilter(mode&1);si.minFilter=VkFilter((mode>>1)&1);
             si.addressModeU=VkSamplerAddressMode((mode>>2)&3);
             si.addressModeV=VkSamplerAddressMode((mode>>4)&3);
@@ -84,12 +86,12 @@ struct Texture {
         pending=true;
         return VK_SUCCESS;
     }
-    VkResult descriptors(Texture* textures,const ShaderLayout& spec,VkImageView target,const VkDescriptorBufferInfo* ranges){
+    VkResult descriptors(Texture* textures,const ShaderLayout& spec,VkImageView target,const VkDescriptorBufferInfo* ranges,Texture* array,bool large){
         setCount=spec.sets;
         constexpr auto sampled=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         constexpr auto input=VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
         for(u32 set=0;set<setCount;set++){
-            VkDescriptorSetLayoutBinding bindings[MaxBindings]{};
+            VkDescriptorSetLayoutBinding bindings[MaxBindings+1]{};
             u32 n=0;
             for(u32 i=0;i<spec.count;i++){
                 auto& s=spec.slots[i];
@@ -99,12 +101,22 @@ struct Texture {
                 auto b=spec.buffers[i];
                 if(b.set==set&&spec.stages[i])bindings[n++]={b.binding,VkDescriptorType(b.type),1,spec.stages[i],nullptr};
             }
+            bool hasArray=spec.length&&spec.table.set==set;
+            if(hasArray)bindings[n++]={spec.table.binding,sampled,spec.length,spec.table.stages,nullptr};
             VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,n,bindings};
+            VkDescriptorBindingFlags flags[MaxBindings+1]{};
+            VkDescriptorSetLayoutBindingFlagsCreateInfo indexing{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,nullptr,n,flags};
+            if(hasArray&&large){
+                flags[n-1]=VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
+                lc.flags=VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+                lc.pNext=&indexing;
+            }
             CHECK(vkCreateDescriptorSetLayout(dev,&lc,nullptr,&layouts[set]));
         }
-        VkDescriptorPoolSize sizes[]={{sampled,2},{input,2},
+        VkDescriptorPoolSize sizes[]={{sampled,2+spec.length},{input,2},
             {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,MaxBlocks},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,MaxBlocks}};
         VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,nullptr,0,setCount,4,sizes};
+        if(large)pc.flags=VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
         CHECK(vkCreateDescriptorPool(dev,&pc,nullptr,&pool));
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,nullptr,pool,setCount,layouts};
         CHECK(vkAllocateDescriptorSets(dev,&ai,sets));
@@ -120,6 +132,20 @@ struct Texture {
             auto kind=s.input?input:sampled;
             if(s.input)info={VK_NULL_HANDLE,target,VK_IMAGE_LAYOUT_GENERAL};
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,sets[s.set],s.binding,0,1,kind,&info};
+            vkUpdateDescriptorSets(dev,1,&write,0,nullptr);
+        }
+        if(spec.length){
+            // Fully populate the host binding even on devices without partiallyBound.
+            u32 fallback=0;
+            while(fallback<spec.length&&!array[fallback].view)fallback++;
+            if(fallback==spec.length)return VK_ERROR_FEATURE_NOT_PRESENT;
+            VkDescriptorImageInfo infos[MaxTable]{};
+            for(u32 i=0;i<spec.length;i++){
+                auto& t=array[i].view?array[i]:array[fallback];
+                infos[i]={t.sampler,t.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            }
+            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,sets[spec.table.set],
+                spec.table.binding,0,spec.length,sampled,infos};
             vkUpdateDescriptorSets(dev,1,&write,0,nullptr);
         }
         return VK_SUCCESS;

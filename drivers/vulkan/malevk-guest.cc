@@ -339,6 +339,7 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,c
     ENTRY(vkEndCommandBuffer,wsi::endCommand)
     ENTRY(vkCmdFillBuffer,wsi::fill)
     ENTRY(vkCmdCopyBuffer,wsi::copyBuffer)
+    ENTRY(vkCmdCopyImage,wsi::copyImage)
     ENTRY(vkCmdClearColorImage,wsi::clearImage)
     ENTRY(vkCmdCopyImageToBuffer,wsi::readImage)
     ENTRY(vkCmdCopyBufferToImage,wsi::writeImage)
