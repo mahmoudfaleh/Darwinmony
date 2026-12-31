@@ -75,10 +75,10 @@ static void VKAPI_CALL properties(VkPhysicalDevice handle,VkPhysicalDeviceProper
     l.maxPerStageResources=malevk::MaxBindings+capacity-2;
     l.maxStorageBufferRange=malevk::StorageBytes;l.maxUniformBufferRange=malevk::UniformBytes;
     l.maxPerStageDescriptorInputAttachments=l.maxDescriptorSetInputAttachments=1;
-    l.maxVertexInputAttributes=l.maxVertexInputBindings=1;
+    l.maxVertexInputAttributes=malevk::MaxAttributes;l.maxVertexInputBindings=malevk::MaxStreams;
     l.maxVertexInputAttributeOffset=2040;l.maxVertexInputBindingStride=2048;
     l.maxDrawIndexedIndexValue=0x7ffffffe;
-    l.maxColorAttachments=l.maxFragmentOutputAttachments=l.maxFramebufferLayers=1;
+    l.maxColorAttachments=l.maxFragmentOutputAttachments=2;l.maxFramebufferLayers=1;
     l.framebufferColorSampleCounts=VK_SAMPLE_COUNT_1_BIT;
     l.maxViewports=1;l.maxViewportDimensions[0]=l.maxViewportDimensions[1]=16384;
     l.viewportBoundsRange[0]=-16384;l.viewportBoundsRange[1]=16384;l.lineWidthRange[0]=l.lineWidthRange[1]=1;
@@ -101,6 +101,7 @@ static void VKAPI_CALL memory(VkPhysicalDevice,VkPhysicalDeviceMemoryProperties*
 }
 static void VKAPI_CALL features(VkPhysicalDevice d,VkPhysicalDeviceFeatures* p){
     *p={};
+    p->independentBlend=d&&(((Physical*)d)->flags&D_INDEPENDENT_BLEND);
     p->shaderSampledImageArrayDynamicIndexing=d&&(((Physical*)d)->flags&D_DYNAMIC);
 }
 static void indexingFeatures(VkPhysicalDevice d,VkPhysicalDeviceDescriptorIndexingFeatures& p){
@@ -114,6 +115,7 @@ static void indexingFeatures(VkPhysicalDevice d,VkPhysicalDeviceDescriptorIndexi
 static bool coreSupported(VkPhysicalDevice d,VkPhysicalDeviceFeatures requested){
     VkPhysicalDeviceFeatures allowed{};
     features(d,&allowed);
+    if(allowed.independentBlend)requested.independentBlend=0;
     if(allowed.shaderSampledImageArrayDynamicIndexing)requested.shaderSampledImageArrayDynamicIndexing=0;
     VkPhysicalDeviceFeatures zero{};
     return !memcmp(&requested,&zero,sizeof zero);

@@ -72,7 +72,7 @@ VkResult VKAPI_CALL bindImage(VkDevice d,VkImage handle,VkDeviceMemory mem,VkDev
                 return VK_ERROR_INVALID_EXTERNAL_HANDLE;
             t->fd=fcntl(m.fd,F_DUPFD_CLOEXEC,0);
             if(t->fd<0)return VK_ERROR_OUT_OF_HOST_MEMORY;
-            t->acquired=true;m.dedicated=handle;
+            t->acquired=true;m.dedicated=handle;m.targetUsage=t->usage;
             return VK_SUCCESS;
         }
         return VK_ERROR_INVALID_EXTERNAL_HANDLE;

@@ -5,11 +5,11 @@
 namespace malevk {
 constexpr u32 TextureMagic=0x3154584d, DualMagic=0x3254584d, MaxEdge=128, MaxShaderWords=8192;
 constexpr u32 MaxPixels=MaxEdge*MaxEdge;
-// Program records carry shaders followed by one interleaved vertex stream
+// Program records carry shaders followed by packed vertex and instance streams
 // and indices normalized to uint32. All sizes below are in bytes.
-constexpr u32 ProgramMagic=0x3654584d;
+constexpr u32 ProgramMagic=0x3754584d;
 constexpr u32 MaxTable=512;
-constexpr u32 MaxBlocks=16,MaxBindings=MaxBlocks+2;
+constexpr u32 MaxBlocks=16,MaxBindings=64,MaxSamples=16;
 constexpr u32 UniformBytes=16384,StorageBytes=65536;
 // Core VkFormat groups. The type code matches SPIR-V float/sint/uint
 // reflection. Normalized, scaled and half formats feed float inputs.
@@ -34,14 +34,58 @@ inline VertexType vertexType(u32 f){
     }else return {};
     return {bytes,align,type+(count==1?0:count)};
 }
+constexpr u32 MaxAttributes=16,MaxStreams=8;
 struct Geometry {
-    u32 topology,cull,front,mask,blend,components,stride,offset,vertices,indices,vertexFormat;
+    u32 topology,cull,front,mask,blend,attributes,vertices,indices;
+    struct Attribute {u32 location,binding,format,offset;} attrs[MaxAttributes];
+    struct Stream {u32 stride,rate,base,count;} streams[MaxStreams];
+    // Only the last attribute of the final element needs to be present.
+    u32 footprint(u32 binding)const{
+        u32 bytes=0;
+        for(u32 j=0;j<attributes;j++)if(attrs[j].binding==binding){
+            auto end=attrs[j].offset+vertexType(attrs[j].format).bytes;
+            if(bytes<end)bytes=end;
+        }
+        return bytes;
+    }
+    bool validStreams(bool layout)const{
+        if(attributes>MaxAttributes)return false;
+        u32 seen=0;
+        for(u32 i=0;i<attributes;i++){
+            auto a=attrs[i];auto vt=vertexType(a.format);
+            if(!vt.bytes||a.location>=MaxAttributes||a.binding>=MaxStreams||
+               a.offset>2047||a.offset%vt.alignment||(seen&(1u<<a.location)))return false;
+            seen|=1u<<a.location;
+            if(streams[a.binding].stride%vt.alignment)return false;
+        }
+        u64 pos=0;
+        for(u32 b=0;b<MaxStreams;b++){
+            auto s=streams[b];auto bytes=footprint(b);
+            if(s.rate>1||s.stride>2048)return false;
+            if(!bytes||layout){if(s.count||s.base)return false;continue;}
+            if(!s.count||s.base!=pos)return false;
+            pos+=(u64(s.count-1)*s.stride+bytes+3)&~3ull;
+        }
+        return pos==vertices;
+    }
     u32 srcColor,dstColor,colorOp,srcAlpha,dstAlpha,alphaOp;
     float constants[4];
+    struct Blend {
+        u32 mask,blend,srcColor,dstColor,colorOp,srcAlpha,dstAlpha,alphaOp;
+        bool valid()const{
+            return mask<=15&&blend<=1&&srcColor<=14&&dstColor<=14&&srcAlpha<=14&&dstAlpha<=14&&colorOp<=4&&alphaOp<=4;
+        }
+    };
+    u32 dual;
+    Blend second;
     // A zero-by-zero record references input attachment zero, with no inline pixels.
     struct Sample {u32 set,binding,w,h,sampler;};
     u32 samples;
-    Sample images[2];
+    Sample images[MaxSamples];
+    bool hasInput()const{
+        for(u32 i=0;i<samples;i++)if(!images[i].w)return true;
+        return false;
+    }
     // Sparse combined samplers. Zero extents are holes, never input attachments.
     struct Entry {u8 w,h;unsigned short sampler;};
     u32 tableSet,tableBinding,tableCount;
@@ -65,8 +109,8 @@ struct Geometry {
         for(u32 i=0;i<samples;i++)n+=images[i].w*images[i].h*4;
         return n;
     }
-    bool valid()const{
-        if(samples>2||blocks>MaxBlocks||tableCount>MaxTable)return false;
+    bool valid(bool layout=false)const{
+        if(samples>MaxSamples||blocks>MaxBlocks||tableCount>MaxTable)return false;
         if(tableCount){
             if(tableSet>=4||tableBinding>=1024||!tableBytes())return false;
             for(u32 i=0;i<tableCount;i++){
@@ -87,12 +131,10 @@ struct Geometry {
             auto s=images[i];
             if(s.sampler>=384||(!s.w)!=(!s.h)||s.w>MaxEdge||s.h>MaxEdge||s.set>=4||s.binding>=1024)return false;
         }
-        auto vt=vertexType(vertexFormat);
-        return topology>=1&&topology<=5&&cull<=3&&front<=1&&mask<=15&&blend<=1&&
+        return dual<=1&&second.valid()&&topology>=1&&topology<=5&&cull<=3&&front<=1&&mask<=15&&blend<=1&&
             srcColor<=14&&dstColor<=14&&srcAlpha<=14&&dstAlpha<=14&&colorOp<=4&&alphaOp<=4&&
             vertices<=65536&&indices<=65536&&!(vertices%4)&&!(indices%4)&&
-            (components?(vt.bytes&&components==vt.kind&&stride<=2048&&stride%vt.alignment==0&&
-              offset<=stride&&offset%vt.alignment==0&&vt.bytes<=stride-offset):!vertices&&!vertexFormat);
+            validStreams(layout);
     }
 };
 struct Upload {

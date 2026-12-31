@@ -110,11 +110,11 @@ struct Program {
     Layout layout;
     Geometry geo;
     u32 vs,fs;
-    u32 used[4]{};
+    u64 used[4]{};
     // Direct SPIR-V decorations precede global variables. The host still validates
     // both complete modules and checks the types of every transmitted resource.
     bool descriptors(const Slot& module,u32 stage){
-        static_assert(MaxBindings<=32);
+        static_assert(MaxBindings<=64);
         auto words=module.size/4;
         auto spv=(const u32*)module.data;
         if(!spv||module.size%4||words<5||words>MaxShaderWords||spv[0]!=0x07230203||
@@ -143,7 +143,7 @@ struct Program {
                     auto& set=layout.sets[id.set-1];
                     int j=set.find(id.binding-1);
                     if(j<0||!(set.stages[j]&stage))return false;
-                    used[id.set-1]|=1u<<j;
+                    used[id.set-1]|=1ull<<j;
                 }
             }
             i+=n;
@@ -194,17 +194,21 @@ struct DrawState {
     bool indexed,hasView,hasClip;
     VkViewport view;
     VkRect2D clip;
-    u8 *vertex,*indices;
-    u32 vertexBytes,indexSize,count;
+    u8 *vertex[MaxStreams],*indices;
+    u32 vertexBytes[MaxStreams],indexSize,count;
     // Use the recorded draw ranges, not the capacity of an entire upload
     // arena. Indices are read at submission after any queued copies.
     bool ranges(const Batch& batch,u32 slot,Geometry& geo)const{
-        u32 active=0,vertices=0,indicesUsed=0;
+        u32 active=0,vertices=0,indicesUsed=0,instances=0;
         if(batch.count>MaxOps)return false;
         for(u32 i=0;i<batch.count;i++){
             auto& op=batch.ops[i];auto d=op.data;
             if(op.code==Bind)active=d[0];
             if(active!=slot+1)continue;
+            if(op.code==DrawArrays||op.code==DrawIndexed){
+                if(d[3]>~0u-d[1])return false;
+                if(instances<d[3]+d[1])instances=d[3]+d[1];
+            }
             if(op.code==DrawArrays){
                 if(d[2]>0x7fffffffu||d[0]>0x7fffffffu-d[2])return false;
                 if(vertices<d[2]+d[0])vertices=d[2]+d[0];
@@ -219,10 +223,14 @@ struct DrawState {
                 }
             }
         }
-        if(geo.components){
-            u64 size=u64(vertices)*geo.stride;
-            if(!size||size>vertexBytes||size>65536)return false;
-            geo.vertices=(u32(size)+3)&~3u;
+        for(u32 b=0;b<MaxStreams;b++)if(auto end=geo.footprint(b)){
+            auto& stream=geo.streams[b];
+            stream.count=stream.rate?instances:vertices;
+            if(!stream.count||!vertex[b])return false;
+            u64 size=u64(stream.count-1)*stream.stride+end;
+            if(size>vertexBytes[b]||size>65536-geo.vertices)return false;
+            stream.base=geo.vertices;
+            geo.vertices+=(u32(size)+3)&~3u;
         }
         geo.indices=indicesUsed*4;
         return true;
@@ -234,7 +242,7 @@ struct DrawState {
             trace("error: unsupported draw range");
             return VK_ERROR_FEATURE_NOT_PRESENT;
         }
-        TextureSource sources[2]{},entries[MaxTable]{};
+        TextureSource sources[MaxSamples]{},entries[MaxTable]{};
         const u8* blocks[MaxBlocks]{};
         for(u32 i=0;i<p->layout.count;i++){
             auto& layout=p->layout.sets[i];
@@ -242,7 +250,7 @@ struct DrawState {
             auto set=sets[i];
             if(!set||!set->allocated||!layout.matches(set->layout))return VK_ERROR_FEATURE_NOT_PRESENT;
             for(u32 j=0;j<layout.count;j++){
-                if(!(p->used[i]&(1u<<j)))continue;
+                if(!(p->used[i]&(1ull<<j)))continue;
                 if(layout.tableSize&&layout.bindings[j]==layout.tableBinding){
                     if(geo.tableCount||set->length>layout.tableSize)return VK_ERROR_FEATURE_NOT_PRESENT;
                     geo.tableSet=i;geo.tableBinding=layout.tableBinding;geo.tableCount=layout.tableSize;
@@ -276,12 +284,12 @@ struct DrawState {
                     continue;
                 }
                 if(layout.types[j]==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT){
-                    if(geo.samples>=2||set->images[j]!=target)return VK_ERROR_FEATURE_NOT_PRESENT;
+                    if(!target||geo.samples>=MaxSamples||set->images[j]!=target)return VK_ERROR_FEATURE_NOT_PRESENT;
                     geo.images[geo.samples++]={i,layout.bindings[j],0,0};
                     continue;
                 }
                 auto image=guest(p->device)->image(set->images[j]);
-                if(!image||geo.samples>=2)return VK_ERROR_FEATURE_NOT_PRESENT;
+                if(!image||geo.samples>=MaxSamples)return VK_ERROR_FEATURE_NOT_PRESENT;
                 auto& src=sources[geo.samples];
                 src.image=image;src.base=guest(p->device)->pixels(image,src.pitch);
                 if(!src.base)return VK_ERROR_FEATURE_NOT_PRESENT;
@@ -313,9 +321,10 @@ struct DrawState {
         memcpy(packet->data,p->code,p->vs+p->fs);
         auto ptr=(u8*)packet->data+p->vs+p->fs;
         memcpy(ptr,&geo,sizeof geo);ptr+=sizeof geo;
-        if(geo.vertices){
-            memset(ptr+geo.vertices-4,0,4);
-            memcpy(ptr,vertex,geo.vertices<vertexBytes?geo.vertices:vertexBytes);
+        memset(ptr,0,geo.vertices);
+        for(u32 b=0;b<MaxStreams;b++){
+            auto stream=geo.streams[b];
+            if(stream.count)memcpy(ptr+stream.base,vertex[b],(stream.count-1)*stream.stride+geo.footprint(b));
         }
         for(u32 i=0;i<geo.indices/4;i++){
             u32 value=0;
@@ -351,14 +360,17 @@ struct Target {
     int fd=-1;
     void* buffer{};
     bool acquired=false,external=false;
+    u32 usage{};
     VkDevice owner{};
-    VkImage local{};
+    VkImage local{},second{};
+    Route route{};
     VkResult render(malevk::Recorder& rec,const DrawState* draws,u32 count){
         if(external&&fd<0)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
         if(!external&&!acquired)return VK_ERROR_OUT_OF_DATE_KHR;
         if(fd<0&&!local)return VK_SUCCESS; // Headless presentation discards pixels.
         DMsg msg{};
-        u8* pixels=nullptr;
+        u8 *pixels=nullptr,*other=nullptr;
+        VkImage input=local?local:VkImage(this);
         if(local){
             auto im=guest(owner)->image(local);
             u32 pitch=0;
@@ -368,17 +380,28 @@ struct Target {
             msg.size=im->bytes();
             auto begin=rec.b.ops[0].data;
             msg.n=begin[4]||begin[7]; // LOAD or partial clear needs the old image.
+            if(second){
+                auto aux=guest(owner)->image(second);
+                if(!aux||aux->imported||!(other=guest(owner)->pixels(aux,pitch))||pitch!=w*aux->bpp())
+                    return VK_ERROR_MEMORY_MAP_FAILED;
+                Route active{begin[9]};
+                msg.usage=active.bits;msg.stride=aux->format;msg.seq=aux->bytes();
+                msg.n=active.loads()||begin[7];
+                input=active.input()==2?second:active.input()==1?local:VK_NULL_HANDLE;
+            }
         }
         malevk::Session session;
         auto r=session.open(fd,-1,local?&msg:nullptr);
         if(r){trace("error: renderer connection or buffer import");return r;}
         if(msg.n&&!exchangePixels(session.s,pixels,msg.size,true))return VK_ERROR_DEVICE_LOST;
+        if(msg.n&&other&&!exchangePixels(session.s,other,msg.seq,true))return VK_ERROR_DEVICE_LOST;
         for(u32 i=0;i<count;i++){
-            r=draws[i].sendProgram(session.s,i,local?local:VkImage(this),rec.b);
+            r=draws[i].sendProgram(session.s,i,input,rec.b);
             if(r){trace("error: shader or geometry upload");return r;}
         }
         r=rec.submit(session.s);
         if(!r&&local&&!exchangePixels(session.s,pixels,msg.size,false))return VK_ERROR_DEVICE_LOST;
+        if(!r&&other&&!exchangePixels(session.s,other,msg.seq,false))return VK_ERROR_DEVICE_LOST;
         if(r)trace("error: queue submission");
         else {
             static bool submitted[2]{};

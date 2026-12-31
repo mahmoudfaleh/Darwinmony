@@ -382,4 +382,27 @@ The graphics startup check now includes vkCmdUpdateBuffer, vkCmdBlitImage
 and vkCmdClearAttachments. Blits handle single-level guest-backed color
 images with nearest or linear filtering. Clears support rectangular
 regions of the active color attachment. The Vulkan suite checks command
-ordering and pixel values. The two-attachment render pass remains unsupported.
+ordering and pixel values.
+
+### V30 guest graphics
+
+The V29 archive ending in 1854 records completed guest boot with an
+attached Android surface and no received frame. The current run rejected
+descriptor pools, a 58-binding layout, multi-attribute pipelines, image
+copies and framebuffers. These errors can prevent submission before the
+composer receives anything.
+
+V30 supports two single-sample guest-backed color images in one subpass
+with independent clears and loads, either output order and one optional
+input attachment. Supported formats are R8, RGBA8 and BGRA8 UNORM. A
+framebuffer mixing a native window and an offscreen target, depth and
+multisample resolves remain unsupported. Native RGBA transfers require a
+linear CPU-mappable import and use the declared byte stride.
+
+Layouts accept up to 64 bindings. Each program can forward 16 active
+buffer blocks and 16 scalar image descriptors plus the existing image
+table, subject to packet and GPU limits. Vertex input supports 16
+attributes and 8 streams with a combined 64 KiB vertex upload. Passes
+accept 512 operations. The native test covers a three-attribute indexed
+draw with a separate instance stream, attachment readback and native
+copies. Hardware presentation still requires a MatePad run.

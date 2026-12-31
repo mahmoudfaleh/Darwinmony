@@ -8,8 +8,8 @@ namespace malevk {
 // actual guest numbers, including holes, when building host descriptor sets.
 struct ShaderLayout {
     struct Slot {u32 set,binding,stages;bool input;};
-    Slot slots[2]{},table{};
-    u32 length=0;
+    Slot slots[MaxSamples]{},table{};
+    u32 outputs=0,length=0;
     bool nonUniform=false,runtime=false;
     bool array(u32 set,u32 binding,u32 stage,u32 size){
         if(!length||table.set!=set||table.binding!=binding||size>length||(table.stages&stage))return false;
@@ -29,7 +29,7 @@ struct ShaderLayout {
         }
         return false;
     }
-    u32 count=0,sets=0,components=0;
+    u32 count=0,sets=0,inputs[MaxAttributes]{};
     u32 varyings[16]{};
     bool add(u32 set,u32 binding,u32 stage,bool input){
         if(set>=4 || binding>=1024)return false;
@@ -41,12 +41,12 @@ struct ShaderLayout {
                 return true;
             }
         }
-        if(count==2)return false;
-        slots[count++]={set,binding,stage,input};
-        if(count==2 && (slots[1].set<slots[0].set ||
-           (slots[1].set==slots[0].set && slots[1].binding<slots[0].binding))){
-            Slot tmp=slots[0];slots[0]=slots[1];slots[1]=tmp;
+        if(count==MaxSamples)return false;
+        u32 j=count++;
+        while(j&&(slots[j-1].set>set||(slots[j-1].set==set&&slots[j-1].binding>binding))){
+            slots[j]=slots[j-1];j--;
         }
+        slots[j]={set,binding,stage,input};
         sets=slots[count-1].set+1;
         return true;
     }
@@ -163,10 +163,13 @@ struct ShaderLayout {
                     if(!v.location)break; // built-ins
                     u32 loc=v.location-1;
                     if(loc>=16||type.kind<10){ok=false;break;}
-                    if(fragment && p[3]==3){ok=!loc&&type.kind==14;color=ok;}
+                    if(fragment && p[3]==3){
+                        ok=loc<2&&type.kind>=10&&type.kind<=14&&!(outputs&(1u<<loc));
+                        if(ok){outputs|=1u<<loc;color=true;}
+                    }
                     else if(fragment)ok=varyings[loc]==type.kind;
                     else if(p[3]==3)varyings[loc]=type.kind;
-                    else ok=!loc&&components&&type.kind==components;
+                    else ok=inputs[loc]==type.kind;
                     break;
                 }
                 case 6:case 7:break;
@@ -188,7 +191,7 @@ struct ShaderLayout {
         Geometry g{};
         if(u.magic==ProgramMagic){
             memcpy(&g,u.data+(u.vsBytes+u.fsBytes)/4,sizeof g);
-            components=g.components;
+            for(u32 j=0;j<g.attributes;j++)inputs[g.attrs[j].location]=vertexType(g.attrs[j].format).kind;
             table={g.tableSet,g.tableBinding,0,false};length=g.tableCount;
             blocks=g.blocks;
             for(u32 i=0;i<blocks;i++)buffers[i]=g.buffers[i];
@@ -196,9 +199,10 @@ struct ShaderLayout {
         if(!stage(u.data,u.vsBytes/4,false)||!stage(u.data+u.vsBytes/4,u.fsBytes/4,true))return false;
         if(u.magic!=ProgramMagic){
             for(u32 i=0;i<count;i++)if(slots[i].input)return false;
-            return count==u.count();
+            return !(outputs&2)&&count==u.count();
         }
         for(u32 i=0;i<blocks;i++)if(stages[i]&&sets<=buffers[i].set)sets=buffers[i].set+1;
+        if((outputs&2)&&!g.dual)return false;
         if(count!=g.samples||bool(length)!=bool(table.stages))return false;
         if(length&&sets<=table.set)sets=table.set+1;
         for(u32 i=0;i<count;i++)

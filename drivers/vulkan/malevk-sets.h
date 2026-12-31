@@ -39,7 +39,7 @@ struct Set {
 struct DescriptorPool {
     u32 limit,capacity,used;
     bool individual;
-    Set* sets;
+    Set** sets;
 };
 static bool checkLayout(const VkDescriptorSetLayoutCreateInfo* ci,SetLayout& l){
     if(!ci||(ci->flags&~VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT)||ci->bindingCount>MaxBindings||(ci->bindingCount&&!ci->pBindings))return false;
@@ -53,7 +53,6 @@ static bool checkLayout(const VkDescriptorSetLayoutCreateInfo* ci,SetLayout& l){
                 VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT|VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT|
                 VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT))return false;
     }
-    u32 blocks=0,images=0;
     for(u32 i=0;i<ci->bindingCount;i++){
         auto& b=ci->pBindings[i];
         bool variable=f&&f->bindingCount&&(f->pBindingFlags[i]&VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT);
@@ -66,8 +65,6 @@ static bool checkLayout(const VkDescriptorSetLayoutCreateInfo* ci,SetLayout& l){
            (!blockType(b.descriptorType)&&b.descriptorType!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER&&
             !(b.descriptorType==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT&&b.stageFlags==VK_SHADER_STAGE_FRAGMENT_BIT))||
            b.pImmutableSamplers||!b.stageFlags||(b.stageFlags&~17u))return false;
-        if(blockType(b.descriptorType))blocks++;else if(b.descriptorCount==1&&!variable)images++;
-        if(blocks>MaxBlocks||images>2)return false;
         l.types[i]=b.descriptorType;l.bindings[i]=b.binding;l.stages[i]=b.stageFlags;l.count++;
     }
     for(u32 i=1;i<l.count;i++)for(u32 j=i;j&&l.bindings[j-1]>l.bindings[j];j--){
@@ -88,6 +85,7 @@ static VkResult setLayout(VkDevice,const VkDescriptorSetLayoutCreateInfo* ci,con
     if(ci&&ci->bindingCount&&ci->pBindings&&(!supported||ci->bindingCount>=7)&&
        __atomic_fetch_add(&reported[supported],1,__ATOMIC_RELAXED)<2){
         for(u32 i=0;i<ci->bindingCount&&i<MaxBindings;i++){
+            if(i>=6&&i+3<ci->bindingCount)continue;
             auto& b=ci->pBindings[i];char detail[96];
             snprintf(detail,sizeof detail,"n%u_flags%u_binding%u_type%u_len%u_stage%u",
                 ci->bindingCount,ci->flags,b.binding,unsigned(b.descriptorType),b.descriptorCount,b.stageFlags);
@@ -102,28 +100,28 @@ static VkResult setLayout(VkDevice,const VkDescriptorSetLayoutCreateInfo* ci,con
 static void dropSetLayout(VkDevice,VkDescriptorSetLayout l,const VkAllocationCallbacks*){delete (SetLayout*)l;}
 static VkResult descriptorPool(VkDevice,const VkDescriptorPoolCreateInfo* ci,const VkAllocationCallbacks* cb,VkDescriptorPool* out){
     if(cb||ci->pNext||ci->flags&~(VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT|VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT)||
-       !ci->maxSets||ci->maxSets>512)return VK_ERROR_FEATURE_NOT_PRESENT;
+       !ci->maxSets||ci->maxSets>4096||(ci->poolSizeCount&&!ci->pPoolSizes))return VK_ERROR_FEATURE_NOT_PRESENT;
     u32 n=0;
     for(u32 i=0;i<ci->poolSizeCount;i++){
         auto& size=ci->pPoolSizes[i];
-        if((!blockType(size.type)&&size.type!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER&&size.type!=VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT)||size.descriptorCount>512*(TableLimit+MaxBindings)-n)
+        if(u32(size.type)>VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT||size.descriptorCount>~0u-n)
             return VK_ERROR_FEATURE_NOT_PRESENT;
         n+=size.descriptorCount;
     }
     auto p=new DescriptorPool{ci->maxSets,n,0,bool(ci->flags&VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT),nullptr};
     if(!p)return VK_ERROR_OUT_OF_HOST_MEMORY;
-    p->sets=(Set*)calloc(p->limit,sizeof(Set));
+    p->sets=(Set**)calloc(p->limit,sizeof(Set*));
     if(!p->sets){delete p;return VK_ERROR_OUT_OF_HOST_MEMORY;}
     *out=VkDescriptorPool(p);return VK_SUCCESS;
 }
 static void dropDescriptorPool(VkDevice,VkDescriptorPool p,const VkAllocationCallbacks*){if(p){
     auto pool=(DescriptorPool*)p;
-    for(u32 i=0;i<pool->limit;i++)pool->sets[i].reset();
+    for(u32 i=0;i<pool->limit;i++)if(auto s=pool->sets[i]){s->reset();delete s;}
     free(pool->sets);delete pool;
 }}
 static VkResult resetSets(VkDevice,VkDescriptorPool handle,VkDescriptorPoolResetFlags){
     auto p=(DescriptorPool*)handle;
-    for(u32 i=0;i<p->limit;i++)p->sets[i].reset();
+    for(u32 i=0;i<p->limit;i++)if(auto s=p->sets[i])s->reset();
     p->used=0;return VK_SUCCESS;
 }
 static VkResult allocateSets(VkDevice,const VkDescriptorSetAllocateInfo* ci,VkDescriptorSet* out){
@@ -132,8 +130,8 @@ static VkResult allocateSets(VkDevice,const VkDescriptorSetAllocateInfo* ci,VkDe
     if(!p||(counts&&(counts->sType!=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO||
        counts->pNext||(counts->descriptorSetCount&&(!counts->pDescriptorCounts||
        counts->descriptorSetCount!=ci->descriptorSetCount)))))return VK_ERROR_FEATURE_NOT_PRESENT;
-    u32 free=0,need=0,lengths[512]{};
-    for(u32 i=0;i<p->limit;i++)free+=!p->sets[i].allocated;
+    u32 free=0,need=0,lengths[4096]{};
+    for(u32 i=0;i<p->limit;i++)free+=!p->sets[i]||!p->sets[i]->allocated;
     if(ci->descriptorSetCount>free)return VK_ERROR_OUT_OF_POOL_MEMORY;
     for(u32 i=0;i<ci->descriptorSetCount;i++){
         auto l=(SetLayout*)ci->pSetLayouts[i];
@@ -143,8 +141,13 @@ static VkResult allocateSets(VkDevice,const VkDescriptorSetAllocateInfo* ci,VkDe
     }
     if(need>p->capacity-p->used)return VK_ERROR_OUT_OF_POOL_MEMORY;
     for(u32 i=0,j=0;i<ci->descriptorSetCount;i++){
-        while(p->sets[j].allocated)j++;
-        auto& s=p->sets[j];s.allocated=true;s.layout=*(SetLayout*)ci->pSetLayouts[i];
+        while(p->sets[j]&&p->sets[j]->allocated)j++;
+        if(!p->sets[j])p->sets[j]=new Set{};
+        if(!p->sets[j]){
+            for(u32 k=0;k<i;k++){((Set*)out[k])->reset();out[k]=VK_NULL_HANDLE;}
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+        auto& s=*p->sets[j];s.allocated=true;s.layout=*(SetLayout*)ci->pSetLayouts[i];
         s.length=lengths[i];
         if(s.length){
             s.table=(VkImage*)calloc(s.length,sizeof(VkImage));

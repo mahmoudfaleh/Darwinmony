@@ -60,7 +60,7 @@ static VkResult nativeImage(const VkImageCreateInfo* ci,VkImage* out){
        !colorUsage(ci->usage))return VK_ERROR_FORMAT_NOT_SUPPORTED;
     auto t=new Target{};
     if(!t)return VK_ERROR_OUT_OF_HOST_MEMORY;
-    t->w=ci->extent.width;t->h=ci->extent.height;t->external=true;
+    t->w=ci->extent.width;t->h=ci->extent.height;t->external=true;t->usage=ci->usage;
     *out=VkImage(t);return VK_SUCCESS;
 }
 static VkResult acquireNative(VkDevice d,VkImage image,int fd,VkSemaphore sem,VkFence f){
@@ -84,7 +84,18 @@ struct Transfer {
     u32 bytes,rows,dstStride,srcStride,pattern;
     bool owned=false;
     Blit blit{};
-    void run()const{
+    void run(Guest* g)const{
+        auto sync=[&](bool end){
+            for(auto& m:g->imports)if(m.mapping){
+                if(u64(dst)-u64(m.mapping)<m.length||u64(src)-u64(m.mapping)<m.length)
+                    cpu_sync(m.fd,end);
+            }
+        };
+        sync(false);
+        copy();
+        sync(true);
+    }
+    void copy()const{
         if(blit.sb){blit.run(src,dst,srcStride,dstStride);return;}
         if(!src){
             for(u32 y=0;y<rows;y++)for(u32 j=0;j<bytes;j+=4)
@@ -187,6 +198,11 @@ static VkResult view(VkDevice d,const VkImageViewCreateInfo* ci,const VkAllocati
     *out=VkImageView(ci->image);return VK_SUCCESS;
 }
 static void destroyView(VkDevice,VkImageView,const VkAllocationCallbacks*){}
+struct PairedPass {
+    Route route;
+    VkFormat formats[2];
+};
+static PairedPass* paired(VkRenderPass p){return u64(p)>3?(PairedPass*)p:nullptr;}
 static VkResult pass(VkDevice,const VkRenderPassCreateInfo* ci,const VkAllocationCallbacks* cb,VkRenderPass* out){
 #ifdef MALEVK_GUEST_LOG
     static u32 probes;
@@ -199,8 +215,37 @@ static VkResult pass(VkDevice,const VkRenderPassCreateInfo* ci,const VkAllocatio
         trace("render pass",detail);
     }
 #endif
-    if(cb||ci->flags||ci->pNext||ci->attachmentCount!=1||ci->subpassCount!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
-    if(!ci->pAttachments||!ci->pSubpasses)return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(cb||ci->flags||ci->pNext||!ci->attachmentCount||ci->attachmentCount>2||ci->subpassCount!=1||
+       !ci->pAttachments||!ci->pSubpasses)return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(ci->attachmentCount==2){
+        auto& sub=ci->pSubpasses[0];
+        if(sub.pipelineBindPoint||!sub.colorAttachmentCount||sub.colorAttachmentCount>2||!sub.pColorAttachments||
+           sub.inputAttachmentCount>1||(sub.inputAttachmentCount&&!sub.pInputAttachments)||sub.preserveAttachmentCount||
+           (sub.pDepthStencilAttachment&&sub.pDepthStencilAttachment->attachment!=VK_ATTACHMENT_UNUSED))
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        u32 first=sub.pColorAttachments[0].attachment;
+        if(first>1||(sub.colorAttachmentCount==2&&sub.pColorAttachments[1].attachment!=1-first))
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        for(u32 i=0;i<sub.colorAttachmentCount;i++)
+            if(sub.pResolveAttachments&&sub.pResolveAttachments[i].attachment!=VK_ATTACHMENT_UNUSED)
+                return VK_ERROR_FEATURE_NOT_PRESENT;
+        u32 input=sub.inputAttachmentCount?sub.pInputAttachments[0].attachment:VK_ATTACHMENT_UNUSED;
+        if(input!=VK_ATTACHMENT_UNUSED&&input>1)return VK_ERROR_FEATURE_NOT_PRESENT;
+        PairedPass result{};
+        result.route.bits=sub.colorAttachmentCount|(first<<2)|((input+1)<<3);
+        for(u32 i=0;i<2;i++){
+            auto& a=ci->pAttachments[i];
+            if(!storageFormat(a.format)||a.samples!=VK_SAMPLE_COUNT_1_BIT||a.flags||
+               u32(a.loadOp)>VK_ATTACHMENT_LOAD_OP_DONT_CARE||u32(a.storeOp)>VK_ATTACHMENT_STORE_OP_DONT_CARE)
+                return VK_ERROR_FEATURE_NOT_PRESENT;
+            result.formats[i]=a.format;
+            if(a.loadOp==VK_ATTACHMENT_LOAD_OP_LOAD)result.route.bits|=32u<<i;
+            if(a.loadOp==VK_ATTACHMENT_LOAD_OP_CLEAR)result.route.bits|=128u<<i;
+        }
+        if(!result.route.valid())return VK_ERROR_FEATURE_NOT_PRESENT;
+        *out=VkRenderPass(new PairedPass(result));
+        return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     auto& a=*ci->pAttachments;auto& s=*ci->pSubpasses;
     if(!storageFormat(a.format)||a.samples!=VK_SAMPLE_COUNT_1_BIT||
        (a.loadOp!=VK_ATTACHMENT_LOAD_OP_CLEAR&&a.loadOp!=VK_ATTACHMENT_LOAD_OP_LOAD&&a.loadOp!=VK_ATTACHMENT_LOAD_OP_DONT_CARE)||
@@ -210,23 +255,35 @@ static VkResult pass(VkDevice,const VkRenderPassCreateInfo* ci,const VkAllocatio
        s.inputAttachmentCount>1||(s.inputAttachmentCount&&(!s.pInputAttachments||
        (s.pInputAttachments[0].attachment!=0&&s.pInputAttachments[0].attachment!=VK_ATTACHMENT_UNUSED)))||
        (s.pDepthStencilAttachment&&s.pDepthStencilAttachment->attachment!=VK_ATTACHMENT_UNUSED)||
-       s.pResolveAttachments||s.preserveAttachmentCount)return VK_ERROR_FEATURE_NOT_PRESENT;
+       (s.pResolveAttachments&&s.pResolveAttachments[0].attachment!=VK_ATTACHMENT_UNUSED)||s.preserveAttachmentCount)return VK_ERROR_FEATURE_NOT_PRESENT;
     // All supported passes have the same compatibility class.
     *out=a.loadOp==VK_ATTACHMENT_LOAD_OP_LOAD?VkRenderPass(2):a.loadOp==VK_ATTACHMENT_LOAD_OP_CLEAR?VkRenderPass(1):VkRenderPass(3);
     return VK_SUCCESS;
 }
-static void destroyPass(VkDevice,VkRenderPass p,const VkAllocationCallbacks*){}
+static void destroyPass(VkDevice,VkRenderPass p,const VkAllocationCallbacks*){delete paired(p);}
 static void granularity(VkDevice,VkRenderPass,VkExtent2D* out){*out={1,1};}
 static VkResult framebuffer(VkDevice d,const VkFramebufferCreateInfo* ci,const VkAllocationCallbacks* cb,VkFramebuffer* out){
-    if(cb||ci->pNext||ci->flags||ci->attachmentCount!=1||ci->layers!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto pair=paired(ci->renderPass);
+    if(cb||ci->pNext||ci->flags||ci->attachmentCount!=(pair?2u:1u)||ci->layers!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
     if(!ci->pAttachments||!ci->pAttachments[0])return VK_ERROR_FEATURE_NOT_PRESENT;
     auto handle=VkImage(ci->pAttachments[0]);
+    if(pair){
+        if(ci->pAttachments[0]==ci->pAttachments[1])return VK_ERROR_FEATURE_NOT_PRESENT;
+        for(u32 i=0;i<2;i++){
+            auto im=guest(d)->image(VkImage(ci->pAttachments[i]));
+            if(!im||im->imported||im->format!=pair->formats[i]||im->w!=ci->width||im->h!=ci->height||
+               ((pair->route.colors()==2||pair->route.first()==i)&&!colorUsage(im->usage))||
+               (pair->route.input()==i+1&&!(im->usage&VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)))
+                return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+    }
     if(auto im=guest(d)->image(handle)){
-        if(im->imported||!colorUsage(im->usage)||im->w!=ci->width||im->h!=ci->height)
+        if(im->imported||(!pair&&!colorUsage(im->usage))||im->w!=ci->width||im->h!=ci->height)
             return VK_ERROR_FEATURE_NOT_PRESENT;
         auto t=new Target{};
         if(!t)return VK_ERROR_OUT_OF_HOST_MEMORY;
         t->w=im->w;t->h=im->h;t->acquired=true;t->owner=d;t->local=handle;
+        if(pair){t->second=VkImage(ci->pAttachments[1]);t->route=pair->route;}
         *out=VkFramebuffer(t);return VK_SUCCESS;
     }
     auto t=(Target*)ci->pAttachments[0];
@@ -249,6 +306,23 @@ static void beginPass(VkCommandBuffer handle,const VkRenderPassBeginInfo* info,V
     x.w=c->target->w;x.h=c->target->h;
     auto ci=*info;ci.framebuffer=VkFramebuffer(&x);ci.renderPass=VkRenderPass(&x);
     VkClearValue empty{};
+    auto pair=paired(info->renderPass);
+    if(bool(pair)!=bool(c->target->second)){x.recorder.bad=true;return;}
+    if(pair){
+        auto route=pair->route;
+        if((route.bits&31)!=(c->target->route.bits&31)||
+           (route.clears()&&(!ci.pClearValues||ci.clearValueCount<((route.clears()&2)?2u:1u)))){
+            x.recorder.bad=true;return;
+        }
+        ci.clearValueCount=1;
+        if(!(route.clears()&1))ci.pClearValues=&empty;
+        Context::beginPass(handle,&ci,mode);
+        if(x.recorder.bad)return;
+        auto data=x.recorder.b.ops[0].data;
+        data[4]=route.loads()&1;data[9]=route.bits;
+        if(route.clears()&2)memcpy(data+10,&info->pClearValues[1].color,16);
+        return;
+    }
     if(info->renderPass==VkRenderPass(2)||info->renderPass==VkRenderPass(3)){
         ci.clearValueCount=1;ci.pClearValues=&empty;
     }
@@ -267,11 +341,11 @@ static VkResult submit(VkQueue queue,u32 n,const VkSubmitInfo* batches,VkFence f
             if(!c||c->ctx.state!=Context::Executable)return VK_ERROR_FEATURE_NOT_PRESENT;
             u32 k=0;
             for(auto p=c->first;p;p=p->next){
-                while(k<p->transferEnd)c->transfers[k++].run();
+                while(k<p->transferEnd)c->transfers[k++].run(guest(c->device));
                 auto result=p->target->render(p->recorder,p->draws,p->count);
                 if(result)return result;
             }
-            while(k<c->transferCount)c->transfers[k++].run();
+            while(k<c->transferCount)c->transfers[k++].run(guest(c->device));
             if(!c->target)continue;
             auto r=c->target->render(c->ctx.recorder,c->draws,c->count);
             if(r)return r;

@@ -134,15 +134,48 @@ int main(){
         VkShaderModule module{};
         assert(!shader(d,&moduleInfo,nullptr,&module));
         ShaderLayout check{};
-        check.components=12;
+        check.inputs[0]=12;
         assert(check.stage(code,length/4,false));
         destroyShader(d,module,nullptr);
     }
-    VkDescriptorSetLayoutBinding filter[10]{};
-    for(u32 j=0;j<10;j++)filter[j]={j,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,(j==0||j==9)?17u:16u,nullptr};
-    VkDescriptorSetLayoutCreateInfo filterInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,10,filter};
+    VkDescriptorSetLayoutBinding filter[58]{};
+    for(u32 j=0;j<58;j++)filter[j]={j,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,(j==0||j==9)?17u:16u,nullptr};
+    VkDescriptorSetLayoutCreateInfo filterInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,58,filter};
     VkDescriptorSetLayout filterLayout;
     assert(!setLayout(d,&filterInfo,nullptr,&filterLayout));
+    {
+        Program program{};
+        program.layout.count=1;
+        program.layout.sets[0]=*(SetLayout*)filterLayout;
+        u32 words[sizeof(sampledFragment)/4];
+        memcpy(words,sampledFragment,sizeof words);
+        for(u32 j=5;j<sizeof(words)/4;j+=words[j]>>16)
+            if((words[j]&65535)==71&&words[j+2]==33)words[j+3]=57;
+        program.layout.sets[0].types[57]=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        Slot module{0,sizeof words,words};
+        assert(program.descriptors(module,16)&&program.used[0]==(1ull<<57));
+        Geometry g{};
+        g.attributes=2;g.vertices=24;
+        g.attrs[0]={0,0,VK_FORMAT_R32_UINT,0};
+        g.attrs[1]={1,2,VK_FORMAT_R32G32_SFLOAT,0};
+        g.streams[0]={4,0,0,2};g.streams[2]={8,1,8,2};
+        assert(g.validStreams(false));
+        g.streams[2].count=~0u;
+        assert(!g.validStreams(false));
+        g.streams[2].count=2;g.streams[2].base=4;
+        assert(!g.validStreams(false));
+        g.streams[2].base=8;g.attrs[1].location=0;
+        assert(!g.validStreams(false));
+        VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,58},{VK_DESCRIPTOR_TYPE_SAMPLER,1}};
+        VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,nullptr,0,1024,2,sizes};
+        VkDescriptorPool pool;
+        assert(!descriptorPool(d,&pi,nullptr,&pool));
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,nullptr,pool,1,&filterLayout};
+        VkDescriptorSet set;
+        assert(!allocateSets(d,&ai,&set)&&((Set*)set)->layout.find(57)==57);
+        assert(!resetSets(d,pool,0)&&!allocateSets(d,&ai,&set));
+        dropDescriptorPool(d,pool,nullptr);
+    }
     VkPushConstantRange extended{17,0,128};
     VkPipelineLayoutCreateInfo filterPipeline{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,nullptr,0,1,&filterLayout,1,&extended};
     VkPipelineLayout filterHandle;
@@ -152,7 +185,7 @@ int main(){
     assert(vertexType(VK_FORMAT_R16G16_SFLOAT).kind==12);
     assert(vertexType(VK_FORMAT_R8G8B8A8_UNORM).kind==14);
     assert(!vertexType(VK_FORMAT_D32_SFLOAT).bytes);
-    puts("V24 shader lengths, ten uniform bindings, 128 byte push range and cached readback passed");
+    puts("V24 shader lengths, 58 uniform bindings, 128 byte push range and cached readback passed");
     testSemaphore(d);
     VkQueue q=VkQueue(&guestDevice.context.queue);
     testTimeline(d,q);
@@ -294,6 +327,22 @@ int main(){
     VkDeviceMemory sampleMemory;
     assert(!allocate(d,&sourceAlloc,nullptr,&sampleMemory));
     assert(!bindImage(d,sampleImage,sampleMemory,0));
+    {
+        Command cmd{};cmd.device=d;
+        auto cb=VkCommandBuffer(&cmd);
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        assert(!wsi::begin(cb,&bi));
+        VkImageSubresourceLayers layer{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+        VkImageCopy rect{layer,{1,2,0},layer,{10,11,0},{2,2,1}};
+        copyImage(cb,sampleImage,VK_IMAGE_LAYOUT_GENERAL,ext,VK_IMAGE_LAYOUT_GENERAL,1,&rect);
+        rect.srcOffset={10,11,0};rect.dstOffset={2,3,0};
+        copyImage(cb,ext,VK_IMAGE_LAYOUT_GENERAL,ext,VK_IMAGE_LAYOUT_GENERAL,1,&rect);
+        VkSubmitInfo batch{VK_STRUCTURE_TYPE_SUBMIT_INFO};batch.commandBufferCount=1;batch.pCommandBuffers=&cb;
+        assert(!endCommand(cb)&&!submit(q,1,&batch,nullptr));
+        u32 pixel=0;
+        assert(pread(handle.fd,&pixel,4,4*handle.stride+3*4)==4&&pixel==row[0]);
+        puts("Padded BGRA to native RGBA and native readback passed");
+    }
     // V21 trace: format 24, 1260x2844, stride 1280, size 5460480.
     BufferHandle nvHandle{};
     nvHandle.fd=memfd_create("nv12",0);nvHandle.width=1260;nvHandle.height=2844;nvHandle.format=24;
@@ -487,6 +536,7 @@ int main(){
     assert(wsi::pass(d,&passCreate,nullptr,&invalidPass)==VK_ERROR_FEATURE_NOT_PRESENT);
     shared.attachment=0;
     MeshTest feedback(d,inputPass,guestGetDeviceProcAddr,inputLayout,true);
+    #include "malevk-paired.h"
     // V22 recorded seven bindings, update-after-bind pool, binding 0 vertex SSBO.
     // The remaining six are test data. Only bindings zero and six are read.
     VkDescriptorSetLayoutBinding binds[7]{};

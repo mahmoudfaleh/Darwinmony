@@ -7,7 +7,23 @@
 namespace malevk {
 enum Opcode : u32 { Begin=1, Bind, Viewport, Scissor, Push, Draw, End, DrawArrays, DrawIndexed, ProgramPush, ProgramPushHigh, FloatViewport, ClearRect };
 constexpr u32 MaxPrograms=8;
-constexpr u32 Magic=0x314b564d, MaxOps=128;
+constexpr u32 Magic=0x314b564d, MaxOps=512;
+// A zero route is the original single-target pass. Otherwise the two
+// framebuffer attachments are in guest order. Input index zero can refer
+// to either attachment. Load/clear masks use framebuffer indices.
+struct Route {
+    u32 bits;
+    u32 colors()const{return bits?bits&3:1;}
+    u32 first()const{return (bits>>2)&1;}
+    u32 input()const{return (bits>>3)&3;} // 0 absent, 1 first, 2 second
+    u32 loads()const{return (bits>>5)&3;}
+    u32 clears()const{return (bits>>7)&3;}
+    bool valid()const{
+        if(!bits)return true;
+        return bits<512&&input()<=2&&!(loads()&clears())&&
+            (colors()==2||(colors()==1&&input()==2-first()));
+    }
+};
 struct Op { u32 code; u32 data[16]; };
 struct Batch {
     u32 magic, count, width, height;
@@ -30,12 +46,17 @@ inline bool valid(const Batch& b,u32 bytes,u32 w,u32 h){
         auto d=op.data;
         switch(op.code){
         case Begin:
-            if(i||d[4]>1)return false;
+            if(i||d[4]>1||!Route{d[9]}.valid())return false;
+            if(d[9]){
+                if(d[4]!=bool(Route{d[9]}.loads()&1))return false;
+                for(u32 k=10;k<14;k++)if((d[k]&0x7fffffff)>0x41800000)return false;
+            }
             if((d[5]|d[6]|d[7]|d[8])&&!validArea(d[5],d[6],d[7],d[8],w,h))return false;
             break;
         case Bind: if(!d[0]||d[0]>MaxPrograms)return false; state|=1; break;
         case ClearRect:{
             auto area=b.ops[0].data;
+            if(d[8]>=Route{area[9]}.colors())return false;
             if(!validArea(d[0],d[1],d[2],d[3],w,h))return false;
             if(area[7]&&(d[0]<area[5]||d[1]<area[6]||d[0]+d[2]>area[5]+area[7]||d[1]+d[3]>area[6]+area[8]))return false;
             for(u32 j=4;j<8;j++)if((d[j]&0x7fffffff)>0x41800000)return false;

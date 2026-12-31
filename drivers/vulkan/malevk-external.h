@@ -34,6 +34,7 @@ struct NativeMemory {
     void* mapping{};
     size_t length{};
     VkImage dedicated{};
+    u32 targetUsage{};
     OH_NativeBuffer* buffer{};
     NativeAPI api;
     void reset(){
@@ -41,7 +42,7 @@ struct NativeMemory {
         mapping=nullptr;length=0;
         if(fd>=0)close(fd);
         if(buffer)api.release(buffer);
-        buffer=nullptr;fd=-1;token=0;dedicated={};
+        buffer=nullptr;fd=-1;token=0;dedicated={};targetUsage=0;
     }
     ~NativeMemory(){reset();}
 };

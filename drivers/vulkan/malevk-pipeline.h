@@ -50,7 +50,7 @@ static VkResult build(Guest* g,const VkGraphicsPipelineCreateInfo& ci,Program& p
        r->rasterizerDiscardEnable||r->polygonMode||r->depthBiasEnable||r->lineWidth!=1||
        m->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT||m->sampleShadingEnable||
        m->alphaToCoverageEnable||m->alphaToOneEnable||(m->pSampleMask&&!(m->pSampleMask[0]&1))||
-       b->attachmentCount!=1||b->logicOpEnable||w->viewportCount!=1||w->scissorCount!=1||
+       !b->attachmentCount||b->attachmentCount>2||!b->pAttachments||b->logicOpEnable||w->viewportCount!=1||w->scissorCount!=1||
        v->pNext||a->pNext||r->pNext||m->pNext||b->pNext||w->pNext)
         return VK_ERROR_FEATURE_NOT_PRESENT;
     p.device=VkDevice(g);p.layout=*(Layout*)ci.layout;
@@ -63,16 +63,36 @@ static VkResult build(Guest* g,const VkGraphicsPipelineCreateInfo& ci,Program& p
         geo.colorOp=blend.colorBlendOp;geo.alphaOp=blend.alphaBlendOp;
         memcpy(geo.constants,b->blendConstants,sizeof geo.constants);
     }
-    if(v->vertexBindingDescriptionCount||v->vertexAttributeDescriptionCount){
-        if(v->vertexBindingDescriptionCount!=1||v->vertexAttributeDescriptionCount!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
-        auto attr=*v->pVertexAttributeDescriptions;auto binding=*v->pVertexBindingDescriptions;
-        if(attr.location||attr.binding||binding.binding||binding.inputRate)return VK_ERROR_FEATURE_NOT_PRESENT;
-        geo.vertexFormat=u32(attr.format);
-        geo.components=vertexType(geo.vertexFormat).kind;
-        if(!geo.components)return VK_ERROR_FORMAT_NOT_SUPPORTED;
-        geo.stride=binding.stride;geo.offset=attr.offset;
+    if(b->attachmentCount==2){
+        geo.dual=1;
+        auto& other=b->pAttachments[1];
+        geo.second.mask=other.colorWriteMask;
+        if(other.blendEnable){
+            geo.second.blend=1;
+            geo.second.srcColor=other.srcColorBlendFactor;geo.second.dstColor=other.dstColorBlendFactor;
+            geo.second.srcAlpha=other.srcAlphaBlendFactor;geo.second.dstAlpha=other.dstAlphaBlendFactor;
+            geo.second.colorOp=other.colorBlendOp;geo.second.alphaOp=other.alphaBlendOp;
+            memcpy(geo.constants,b->blendConstants,sizeof geo.constants);
+        }
     }
-    if(!geo.valid())return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(v->vertexBindingDescriptionCount>MaxStreams||v->vertexAttributeDescriptionCount>MaxAttributes||
+       (v->vertexBindingDescriptionCount&&!v->pVertexBindingDescriptions)||
+       (v->vertexAttributeDescriptionCount&&!v->pVertexAttributeDescriptions))return VK_ERROR_FEATURE_NOT_PRESENT;
+    u32 defined=0;
+    for(u32 j=0;j<v->vertexBindingDescriptionCount;j++){
+        auto b=v->pVertexBindingDescriptions[j];
+        if(b.binding>=MaxStreams||(defined&(1u<<b.binding)))return VK_ERROR_FEATURE_NOT_PRESENT;
+        defined|=1u<<b.binding;
+        geo.streams[b.binding]={b.stride,u32(b.inputRate),0,0};
+    }
+    geo.attributes=v->vertexAttributeDescriptionCount;
+    for(u32 j=0;j<geo.attributes;j++){
+        auto a=v->pVertexAttributeDescriptions[j];
+        if(a.binding>=MaxStreams||!(defined&(1u<<a.binding)))return VK_ERROR_FEATURE_NOT_PRESENT;
+        if(!vertexType(a.format).bytes)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        geo.attrs[j]={a.location,a.binding,u32(a.format),a.offset};
+    }
+    if(!geo.valid(true))return VK_ERROR_FEATURE_NOT_PRESENT;
     if(auto dyn=ci.pDynamicState)for(u32 j=0;j<dyn->dynamicStateCount;j++){
         if(dyn->pDynamicStates[j]==VK_DYNAMIC_STATE_VIEWPORT)p.dynamicView=true;
         else if(dyn->pDynamicStates[j]==VK_DYNAMIC_STATE_SCISSOR)p.dynamicClip=true;
@@ -178,10 +198,13 @@ static void bindPipeline(VkCommandBuffer cmd,VkPipelineBindPoint point,VkPipelin
 }
 static void bindVertices(VkCommandBuffer cmd,u32 first,u32 n,const VkBuffer* buffers,const VkDeviceSize* offsets){
     auto c=(Command*)cmd;auto& s=c->state;
-    auto b=(Buffer*)buffers[0];
-    if(first||n!=1||!b||!(b->usage&VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)||!b->data||
-       *offsets>=b->size||*offsets%4){c->ctx.recorder.bad=true;return;}
-    s.vertex=b->data+*offsets;s.vertexBytes=b->size-*offsets;
+    if(first>=MaxStreams||n>MaxStreams-first||!buffers||!offsets){c->ctx.recorder.bad=true;return;}
+    for(u32 i=0;i<n;i++){
+        auto b=(Buffer*)buffers[i];
+        if(!b||!(b->usage&VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)||!b->data||
+           offsets[i]>=b->size){c->ctx.recorder.bad=true;return;}
+        s.vertex[first+i]=b->data+offsets[i];s.vertexBytes[first+i]=b->size-offsets[i];
+    }
 }
 static void bindIndices(VkCommandBuffer cmd,VkBuffer buffer,VkDeviceSize off,VkIndexType type){
     auto c=(Command*)cmd;auto& s=c->state;auto b=(Buffer*)buffer;
@@ -214,13 +237,14 @@ static void record(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 bas
     auto c=(Command*)cmd;auto& x=c->ctx;auto& s=c->state;
     if(!count||!instances)return;
     auto p=s.program;
-    if(x.state!=Context::Inside||!p||(p->geo.components&&!s.vertex)||
+    if(x.state!=Context::Inside||!p||
        (indexed&&(!s.indices||first>s.count||count>s.count-first))){x.recorder.bad=true;return;}
     auto& rec=x.recorder;
     u32 slot=0;
     for(;slot<c->count;slot++){
         auto& old=c->draws[slot];
-        if(old.program==p&&old.vertex==s.vertex&&old.vertexBytes==s.vertexBytes&&
+        if(old.program==p&&!memcmp(old.vertex,s.vertex,sizeof s.vertex)&&
+           !memcmp(old.vertexBytes,s.vertexBytes,sizeof s.vertexBytes)&&
            old.indices==s.indices&&old.count==s.count&&old.indexSize==s.indexSize&&
            !memcmp(old.sets,s.sets,sizeof s.sets))break;
     }

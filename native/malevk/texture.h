@@ -113,7 +113,7 @@ struct Texture {
             }
             CHECK(vkCreateDescriptorSetLayout(dev,&lc,nullptr,&layouts[set]));
         }
-        VkDescriptorPoolSize sizes[]={{sampled,2+spec.length},{input,2},
+        VkDescriptorPoolSize sizes[]={{sampled,MaxSamples+spec.length},{input,MaxSamples},
             {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,MaxBlocks},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,MaxBlocks}};
         VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,nullptr,0,setCount,4,sizes};
         if(large)pc.flags=VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
