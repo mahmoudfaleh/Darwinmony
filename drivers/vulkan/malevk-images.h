@@ -48,7 +48,12 @@ VkResult VKAPI_CALL createImage(VkDevice d,const VkImageCreateInfo* ci,const VkA
 }
 void VKAPI_CALL destroyImage(VkDevice d,VkImage handle,const VkAllocationCallbacks*){
     if(auto i=guest(d)->image(handle))*i={};
-    else if(handle){auto t=(wsi::Target*)handle;if(t->fd>=0)close(t->fd);delete t;}
+    else if(handle){
+        auto t=(wsi::Target*)handle;
+        for(auto& m:guest(d)->imports)if(m.dedicated==handle)m.targetUsage=0;
+        if(t->fd>=0)close(t->fd);
+        delete t;
+    }
 }
 void VKAPI_CALL requirements(VkDevice d,VkImage handle,VkMemoryRequirements* r){
     *r={};
@@ -73,6 +78,7 @@ VkResult VKAPI_CALL bindImage(VkDevice d,VkImage handle,VkDeviceMemory mem,VkDev
             t->fd=fcntl(m.fd,F_DUPFD_CLOEXEC,0);
             if(t->fd<0)return VK_ERROR_OUT_OF_HOST_MEMORY;
             t->acquired=true;m.dedicated=handle;m.targetUsage=t->usage;
+            g->nativeViews[&m-g->imports]={u64(handle),m.token,0,m.width,m.height,t->usage,m.format,true,false};
             return VK_SUCCESS;
         }
         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
@@ -103,7 +109,9 @@ VkResult VKAPI_CALL uploadImages(VkDevice d,VkShaderModule vs,VkShaderModule fs,
     auto g=guest(d);
     auto v=g->find(g->modules,u64(vs)),f=g->find(g->modules,u64(fs));
     if(!v||!f)return VK_ERROR_FEATURE_NOT_PRESENT;
-    Upload packet;
+    UploadStorage storage;
+    if(!storage.data)return VK_ERROR_OUT_OF_HOST_MEMORY;
+    auto& packet=*storage.data;
     packet.magic=count==2?DualMagic:TextureMagic;
     packet.vsBytes=v->size;packet.fsBytes=f->size;
     memcpy(packet.data,v->data,v->size);

@@ -634,10 +634,10 @@ int main(){
     assert(!allocateSets(d,&getBlocks,&blockSet));
     MeshTest blockMesh(d,VkRenderPass(1),guestGetDeviceProcAddr,blockLayout,false,true);
     VkBufferCreateInfo bc23{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bc23.size=48;bc23.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    bc23.size=262144;bc23.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
     VkBuffer blockBuffer;
     assert(!createBuffer(d,&bc23,nullptr,&blockBuffer));
-    VkMemoryAllocateInfo alloc23{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,48,0};
+    VkMemoryAllocateInfo alloc23{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,bc23.size,0};
     VkDeviceMemory mem23;
     assert(!allocate(d,&alloc23,nullptr,&mem23)&&!bindMemory(d,blockBuffer,mem23,0));
     binding.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -706,7 +706,7 @@ int main(){
         VkSubmitInfo batch{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         batch.commandBufferCount=1;batch.pCommandBuffers=&cmd;
         if(frame==2){
-            VkDescriptorBufferInfo ranges[]={{blockBuffer,16,16},{blockBuffer,32,VK_WHOLE_SIZE}};
+            VkDescriptorBufferInfo ranges[]={{blockBuffer,16,VK_WHOLE_SIZE},{blockBuffer,32,16}};
             VkWriteDescriptorSet writes[2]{};
             for(u32 j=0;j<2;j++)writes[j]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,blockSet,
                 j*6,0,1,binds[j*6].descriptorType,nullptr,&ranges[j]};

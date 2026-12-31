@@ -6,13 +6,16 @@ static VkResult endCommand(VkCommandBuffer cmd){
         x.state=Context::Executable;
         return VK_SUCCESS;
     }
-    return Context::end(cmd);
+    bool bad=x.recorder.bad;
+    auto result=Context::end(cmd);
+    if(result)rejected(bad?21:22,bad?"command_recording":"command_validation");
+    return result;
 }
 static bool addTransfer(Command* c,Transfer transfer){
     if(c->ctx.state==Context::Closed&&!c->savePass()){
         c->ctx.recorder.bad=true;return false;
     }
-    if(c->ctx.state!=Context::Recording||c->transferCount>=64){
+    if(c->ctx.state!=Context::Recording||c->transferCount>=sizeof(c->transfers)/sizeof(Transfer)){
         c->ctx.recorder.bad=true;return false;
     }
     c->transfers[c->transferCount++]=transfer;return true;
@@ -42,20 +45,7 @@ static void copyBuffer(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u32 n,const
 }
 static u8* imageBytes(Command* c,VkImage image,u32 usage,u32& w,u32& h,u32& pitch,u32& bpp){
     auto g=guest(c->device);
-    auto i=g->image(image);
-    if(!i&&image)for(auto& m:g->imports){
-        if(!m.token||m.dedicated!=image||!(m.targetUsage&usage))continue;
-        if(m.nv12||m.format!=VK_FORMAT_R8G8B8A8_UNORM||m.stride<4ull*m.width||
-           u64(m.stride)*m.height>m.length)return nullptr;
-        if(!m.mapping){
-            int prot=PROT_READ|((m.targetUsage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)?PROT_WRITE:0);
-            void* data=mmap(nullptr,m.length,prot,MAP_SHARED,m.fd,0);
-            if(data==MAP_FAILED)return nullptr;
-            m.mapping=data;
-        }
-        w=m.width;h=m.height;pitch=m.stride;bpp=4;
-        return (u8*)m.mapping;
-    }
+    auto i=g->resource(image);
     if(!i||i->nv12||!(i->usage&usage))return nullptr;
     w=i->w;h=i->h;bpp=i->bpp();
     return g->pixels(i,pitch);

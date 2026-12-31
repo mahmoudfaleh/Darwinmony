@@ -1,6 +1,7 @@
 #pragma once
 #include "malevk.h"
 #include <string.h>
+#include <stdlib.h>
 
 namespace malevk {
 constexpr u32 TextureMagic=0x3154584d, DualMagic=0x3254584d, MaxEdge=128, MaxShaderWords=8192;
@@ -10,7 +11,9 @@ constexpr u32 MaxPixels=MaxEdge*MaxEdge;
 constexpr u32 ProgramMagic=0x3754584d;
 constexpr u32 MaxTable=512;
 constexpr u32 MaxBlocks=16,MaxBindings=64,MaxSamples=16;
-constexpr u32 UniformBytes=16384,StorageBytes=65536;
+constexpr u32 UniformBytes=16384,StorageBytes=1u<<20,StreamBytes=1u<<20;
+constexpr u32 ProgramBytes=4u<<20,BulkMagic=0x314b4c42;
+struct BulkHeader {u32 magic,size;};
 // Core VkFormat groups. The type code matches SPIR-V float/sint/uint
 // reflection. Normalized, scaled and half formats feed float inputs.
 struct VertexType {u32 bytes,alignment,kind;};
@@ -133,13 +136,13 @@ struct Geometry {
         }
         return dual<=1&&second.valid()&&topology>=1&&topology<=5&&cull<=3&&front<=1&&mask<=15&&blend<=1&&
             srcColor<=14&&dstColor<=14&&srcAlpha<=14&&dstAlpha<=14&&colorOp<=4&&alphaOp<=4&&
-            vertices<=65536&&indices<=65536&&!(vertices%4)&&!(indices%4)&&
+            vertices<=StreamBytes&&indices<=StreamBytes&&!(vertices%4)&&!(indices%4)&&
             validStreams(layout);
     }
 };
 struct Upload {
     u32 magic,width,height,vsBytes,fsBytes;
-    u32 data[2*MaxShaderWords+2*MaxPixels];
+    u32 data[2*MaxShaderWords+ProgramBytes/4];
     u32 count() const {return magic==ProgramMagic?0:magic==DualMagic?2:1;}
     u32 bytes() const {return 20+vsBytes+fsBytes+(count()?width*height*4*count():width);}
     bool valid(u32 size) const {
@@ -147,7 +150,7 @@ struct Upload {
            vsBytes%4 || fsBytes%4 || vsBytes>4*MaxShaderWords || fsBytes>4*MaxShaderWords ||
            size!=bytes())return false;
         if(magic==ProgramMagic){
-            if(width<sizeof(Geometry)||width>2*MaxPixels*4||height>=MaxPrograms)return false;
+            if(width<sizeof(Geometry)||width>ProgramBytes||height>=MaxPrograms)return false;
             Geometry g;
             memcpy(&g,data+(vsBytes+fsBytes)/4,sizeof g);
             if(!g.valid()||width!=sizeof(g)+g.vertices+g.indices+g.imageBytes()+g.blockBytes())return false;
@@ -158,5 +161,13 @@ struct Upload {
         }
         return true;
     }
+};
+// The bounded packet is deliberately off the render thread stack.
+struct UploadStorage {
+    Upload* data=(Upload*)malloc(sizeof(Upload));
+    UploadStorage()=default;
+    UploadStorage(const UploadStorage&)=delete;
+    UploadStorage& operator=(const UploadStorage&)=delete;
+    ~UploadStorage(){free(data);}
 };
 }

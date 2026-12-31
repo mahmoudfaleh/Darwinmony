@@ -58,7 +58,7 @@ struct ShaderLayout {
         if(status!=SPV_SUCCESS)return false;
         struct Id {
             u32 inputIndex,set,binding,element,kind,location,stride,constant,size;
-            u32 offset[16];
+            u32 offset[16],matrixStride[16],rows,columns,rowMajor;
             u32 blockKind,readOnly,members;
         };
         auto ids=(Id*)calloc(code[3],sizeof(Id));
@@ -88,6 +88,8 @@ struct ShaderLayout {
                 break;
             case 72:
                 if(p[3]==24&&p[2]<32)ids[p[1]].readOnly|=1u<<p[2];
+                if(p[3]==7&&p[2]<16&&p[4]<=128)ids[p[1]].matrixStride[p[2]]=p[4];
+                if(p[3]==4&&p[2]<16)ids[p[1]].rowMajor|=1u<<p[2];
                 if(p[3]==35 && p[2]<16 && p[4]<128)ids[p[1]].offset[p[2]]=p[4]+1;
                 break;
             case 73:case 74:case 75:ok=false;break;
@@ -103,6 +105,13 @@ struct ShaderLayout {
                     ids[p[1]].size=4*p[3];
                 }
                 break;
+            case 24:{ // OpTypeMatrix
+                auto& col=ids[p[2]];auto& m=ids[p[1]];
+                if(col.kind>=12&&col.kind<=14&&p[3]>=2&&p[3]<=4){
+                    m.rows=col.kind-10;m.columns=p[3];m.kind=col.kind;
+                }
+                break;
+            }
             case 43:if(n==4)ids[p[2]].constant=p[3];break;
             case 29: // OpTypeRuntimeArray
                 if(ids[p[2]].kind==2)ids[p[1]].kind=4;
@@ -114,6 +123,9 @@ struct ShaderLayout {
                     if(!len||len>MaxTable){ok=false;break;}
                     a.kind=4;a.constant=len;
                 }
+                if(len&&len<=16&&ids[p[2]].kind>=10&&!ids[p[2]].columns){
+                    a.kind=ids[p[2]].kind;a.columns=len;
+                }
                 if(len&&len<=16&&sz&&a.stride>=sz&&a.stride<=128)a.size=(len-1)*a.stride+sz;
                 break;
             }
@@ -124,6 +136,14 @@ struct ShaderLayout {
                 if(n>18)break;
                 for(u32 j=2;j<n;j++){
                     u32 offset=s.offset[j-2],sz=ids[p[j]].size;
+                    auto& field=ids[p[j]];
+                    if(field.columns&&field.rows){
+                        auto stride=s.matrixStride[j-2];
+                        bool row=s.rowMajor&(1u<<(j-2));
+                        u32 count=row?field.rows:field.columns;
+                        u32 width=4*(row?field.columns:field.rows);
+                        if(stride>=width)sz=(count-1)*stride+width;
+                    }
                     if(!offset||!sz||offset-1+sz>128){extent=0;break;}
                     if(extent<offset-1+sz)extent=offset-1+sz;
                 }
@@ -167,9 +187,15 @@ struct ShaderLayout {
                         ok=loc<2&&type.kind>=10&&type.kind<=14&&!(outputs&(1u<<loc));
                         if(ok){outputs|=1u<<loc;color=true;}
                     }
-                    else if(fragment)ok=varyings[loc]==type.kind;
-                    else if(p[3]==3)varyings[loc]=type.kind;
-                    else ok=inputs[loc]==type.kind;
+                    else{
+                        u32 span=type.columns?type.columns:1;
+                        if(span>16-loc){ok=false;break;}
+                        for(u32 k=loc;k<loc+span&&ok;k++){
+                            if(fragment)ok=varyings[k]==type.kind;
+                            else if(p[3]==3)varyings[k]=type.kind;
+                            else ok=inputs[k]==type.kind;
+                        }
+                    }
                     break;
                 }
                 case 6:case 7:break;

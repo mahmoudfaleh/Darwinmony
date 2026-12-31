@@ -23,6 +23,14 @@ static void trace(const char* event,const char* detail=""){
     close(fd);
 #endif
 }
+// Record one example per failed stage so a repeating error cannot crowd
+// the subsequent frame and presentation events out of the launcher log.
+static VkResult rejected(u32 id,const char* stage){
+    static u64 seen;
+    auto bit=1ull<<id;
+    if(!(__atomic_fetch_or(&seen,bit,__ATOMIC_RELAXED)&bit))trace("rejected",stage);
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+}
 template<class T> VkResult list(u32* count,T* dst,const T* src,u32 size){
     if(!dst){*count=size;return VK_SUCCESS;}
     if(*count>size)*count=size;
@@ -163,9 +171,16 @@ struct TextureSource {
     const u8* base{};
     u32 pitch{};
     Guest::Image* image{};
+    int dma=-1;
+    bool bind(Guest* g,Guest::Image* im){
+        image=im;base=g->pixels(im,pitch);
+        if(im->imported)for(auto& m:g->imports)if(m.token==im->memory)dma=m.fd;
+        return base!=nullptr;
+    }
     // Limited-range BT.601 for OHOS NV12 buffers without color metadata.
     static u8 channel(int v){return v<0?0:v>65280?255:u8((v+128)>>8);}
     void pack(u8* dst,u32 w,u32 h)const{
+        if(dma>=0)cpu_sync(dma,false);
         for(u32 y=0;y<h;y++){
             auto row=base+(y*image->h/h)*pitch;
             for(u32 x=0;x<w;x++,dst+=4){
@@ -185,6 +200,7 @@ struct TextureSource {
                 }else memcpy(dst,p,4);
             }
         }
+        if(dma>=0)cpu_sync(dma,true);
     }
 };
 }
@@ -213,7 +229,7 @@ struct DrawState {
                 if(d[2]>0x7fffffffu||d[0]>0x7fffffffu-d[2])return false;
                 if(vertices<d[2]+d[0])vertices=d[2]+d[0];
             }else if(op.code==DrawIndexed){
-                if(!indices||!indexSize||d[2]>count||d[0]>count-d[2]||d[2]+d[0]>16384)return false;
+                if(!indices||!indexSize||d[2]>count||d[0]>count-d[2]||d[2]+d[0]>StreamBytes/4)return false;
                 if(indicesUsed<d[2]+d[0])indicesUsed=d[2]+d[0];
                 for(u32 j=0;j<d[0];j++){
                     u32 raw=0;memcpy(&raw,indices+(d[2]+j)*indexSize,indexSize);
@@ -228,7 +244,7 @@ struct DrawState {
             stream.count=stream.rate?instances:vertices;
             if(!stream.count||!vertex[b])return false;
             u64 size=u64(stream.count-1)*stream.stride+end;
-            if(size>vertexBytes[b]||size>65536-geo.vertices)return false;
+            if(size>vertexBytes[b]||size>StreamBytes-geo.vertices)return false;
             stream.base=geo.vertices;
             geo.vertices+=(u32(size)+3)&~3u;
         }
@@ -240,7 +256,7 @@ struct DrawState {
         auto geo=p->geo;
         if(!ranges(batch,slot,geo)){
             trace("error: unsupported draw range");
-            return VK_ERROR_FEATURE_NOT_PRESENT;
+            return rejected(0,"draw_range");
         }
         TextureSource sources[MaxSamples]{},entries[MaxTable]{};
         const u8* blocks[MaxBlocks]{};
@@ -248,59 +264,57 @@ struct DrawState {
             auto& layout=p->layout.sets[i];
             if(!p->used[i])continue;
             auto set=sets[i];
-            if(!set||!set->allocated||!layout.matches(set->layout))return VK_ERROR_FEATURE_NOT_PRESENT;
+            if(!set||!set->allocated||!layout.matches(set->layout))return rejected(1,"set_layout");
             for(u32 j=0;j<layout.count;j++){
                 if(!(p->used[i]&(1ull<<j)))continue;
                 if(layout.tableSize&&layout.bindings[j]==layout.tableBinding){
-                    if(geo.tableCount||set->length>layout.tableSize)return VK_ERROR_FEATURE_NOT_PRESENT;
+                    if(geo.tableCount||set->length>layout.tableSize)return rejected(2,"table_length");
                     geo.tableSet=i;geo.tableBinding=layout.tableBinding;geo.tableCount=layout.tableSize;
                     for(u32 k=0;k<set->length;k++){
                         if(!set->table[k])continue;
                         auto& src=entries[k];
-                        auto image=guest(p->device)->image(set->table[k]);
+                        auto image=guest(p->device)->resource(set->table[k]);
                         if(!image)continue; // Partially bound sets may retain unused, expired views.
-                        src.image=image;src.base=guest(p->device)->pixels(image,src.pitch);
-                        if(!src.base||set->tableSamplers[k]>=384)return VK_ERROR_FEATURE_NOT_PRESENT;
+                        if(!src.bind(guest(p->device),image)||set->tableSamplers[k]>=384)return rejected(3,"table_mapping");
                         auto& entry=geo.table[k];
                         entry.w=image->w>MaxEdge?MaxEdge:image->w;
                         entry.h=image->h>MaxEdge?MaxEdge:image->h;
                         entry.sampler=set->tableSamplers[k];
                     }
-                    if(!geo.tableBytes()){trace("error: no resident textures in sampler array");return VK_ERROR_FEATURE_NOT_PRESENT;}
+                    if(!geo.tableBytes()){trace("error: no resident textures in sampler array");return rejected(4,"empty_table");}
                     continue;
                 }
                 if(blockType(layout.types[j])){
                     auto& info=set->buffers[j];
                     auto b=(Buffer*)info.buffer;
-                    if(!b)return VK_ERROR_FEATURE_NOT_PRESENT;
+                    if(!b)return rejected(5,"buffer_missing");
                     bool storage=layout.types[j]==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                     if(!b->data||!(b->usage&(storage?VK_BUFFER_USAGE_STORAGE_BUFFER_BIT:VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT))||
-                       info.offset>=b->size||info.offset%16||geo.blocks>=MaxBlocks)return VK_ERROR_FEATURE_NOT_PRESENT;
+                       info.offset>=b->size||info.offset%16||geo.blocks>=MaxBlocks)return rejected(6,"buffer_binding");
                     auto remaining=b->size-info.offset;
                     auto size=info.range==VK_WHOLE_SIZE?remaining:info.range;
-                    if(!size||size>remaining||size>(storage?StorageBytes:UniformBytes))return VK_ERROR_FEATURE_NOT_PRESENT;
+                    if(!size||size>remaining||size>(storage?StorageBytes:UniformBytes))return rejected(7,"buffer_range");
                     blocks[geo.blocks]=b->data+info.offset;
                     geo.buffers[geo.blocks++]={i,layout.bindings[j],layout.types[j],u32(size)};
                     continue;
                 }
                 if(layout.types[j]==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT){
-                    if(!target||geo.samples>=MaxSamples||set->images[j]!=target)return VK_ERROR_FEATURE_NOT_PRESENT;
+                    if(!target||geo.samples>=MaxSamples||set->images[j]!=target)return rejected(8,"input_view");
                     geo.images[geo.samples++]={i,layout.bindings[j],0,0};
                     continue;
                 }
-                auto image=guest(p->device)->image(set->images[j]);
-                if(!image||geo.samples>=MaxSamples)return VK_ERROR_FEATURE_NOT_PRESENT;
+                auto image=guest(p->device)->resource(set->images[j]);
+                if(!image||geo.samples>=MaxSamples)return rejected(9,"sample_view");
                 auto& src=sources[geo.samples];
-                src.image=image;src.base=guest(p->device)->pixels(image,src.pitch);
-                if(!src.base)return VK_ERROR_FEATURE_NOT_PRESENT;
+                if(!src.bind(guest(p->device),image))return rejected(10,"sample_mapping");
                 geo.images[geo.samples++]={i,layout.bindings[j],
                     image->w>MaxEdge?MaxEdge:image->w,image->h>MaxEdge?MaxEdge:image->h,set->samplers[j]};
             }
         }
-        if(!geo.valid())return VK_ERROR_FEATURE_NOT_PRESENT;
+        if(!geo.valid())return rejected(11,"geometry");
         auto fixed=sizeof(geo)+geo.vertices+geo.indices+geo.blockBytes();
         // Leave room for metadata when both sampled images reach the edge limit.
-        while(fixed+geo.imageBytes()>2*MaxPixels*4){
+        while(fixed+geo.imageBytes()>ProgramBytes){
             bool reduced=false;
             for(u32 i=0;i<geo.samples;i++){
                 auto& im=geo.images[i];
@@ -312,7 +326,7 @@ struct DrawState {
                 if(im.w>1){im.w=(im.w+1)/2;reduced=true;}
                 if(im.h>1){im.h=(im.h+1)/2;reduced=true;}
             }
-            if(!reduced){trace("error: program packet too large");return VK_ERROR_FEATURE_NOT_PRESENT;}
+            if(!reduced){trace("error: program packet too large");return rejected(12,"packet_capacity");}
         }
         auto packet=(Upload*)malloc(sizeof(Upload));
         if(!packet)return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -347,12 +361,41 @@ struct DrawState {
         }
         auto bytes=packet->bytes();
         ssize_t n;
-        do n=send(socket,packet,bytes,MSG_NOSIGNAL);while(n<0&&errno==EINTR);
+        // SOCK_SEQPACKET requires a whole record to fit in the send buffer.
+        BulkHeader header{BulkMagic,bytes};
+        do n=send(socket,&header,sizeof header,MSG_NOSIGNAL);while(n<0&&errno==EINTR);
+        bool sent=n==sizeof header&&exchangePixels(socket,(u8*)packet,bytes,true);
         free(packet);
-        if(n!=bytes)return VK_ERROR_DEVICE_LOST;
+        if(!sent)return VK_ERROR_DEVICE_LOST;
         int32_t status;
         do n=recv(socket,&status,sizeof status,MSG_TRUNC);while(n<0&&errno==EINTR);
+        if(n==sizeof status&&status)rejected(13,"host_program");
         return n==sizeof status?VkResult(status):VK_ERROR_DEVICE_LOST;
+    }
+};
+// Local renderer packets are tightly packed. Never send row padding or
+// overwrite pixels outside a framebuffer smaller than its backing image.
+struct FramePlane {
+    u8 *base{},*packed{};
+    u32 pitch{},row{},height{};
+    int dma=-1;
+    ~FramePlane(){if(packed!=base)free(packed);}
+    bool prepare(Guest* g,Guest::Image* im,u32 w,u32 h){
+        if(!im||im->nv12||w>im->w||h>im->h||w>4096||h>4096)return false;
+        base=g->pixels(im,pitch);row=w*im->bpp();height=h;
+        if(!base||pitch<row)return false;
+        if(im->imported)for(auto& m:g->imports)if(m.token==im->memory)dma=m.fd;
+        packed=pitch==row&&dma<0?base:(u8*)malloc(row*h);
+        return packed!=nullptr;
+    }
+    void copy(bool load){
+        if(packed==base)return;
+        if(dma>=0)cpu_sync(dma,false);
+        for(u32 y=0;y<height;y++){
+            auto p=packed+y*row,b=base+y*pitch;
+            if(load)memcpy(p,b,row);else memcpy(b,p,row);
+        }
+        if(dma>=0)cpu_sync(dma,true);
     }
 };
 struct Target {
@@ -369,23 +412,24 @@ struct Target {
         if(!external&&!acquired)return VK_ERROR_OUT_OF_DATE_KHR;
         if(fd<0&&!local)return VK_SUCCESS; // Headless presentation discards pixels.
         DMsg msg{};
+        FramePlane primary,secondary;
         u8 *pixels=nullptr,*other=nullptr;
         VkImage input=local?local:VkImage(this);
         if(local){
-            auto im=guest(owner)->image(local);
-            u32 pitch=0;
-            if(!im||im->imported||!(pixels=guest(owner)->pixels(im,pitch))||pitch!=w*im->bpp())
-                return VK_ERROR_MEMORY_MAP_FAILED;
+            auto g=guest(owner);
+            auto im=g->resource(local);
+            if(!primary.prepare(g,im,w,h))return VK_ERROR_MEMORY_MAP_FAILED;
+            pixels=primary.packed;
             msg.type=D_MALEMONY_LOCAL;msg.w=w;msg.h=h;msg.fmt=im->format;
-            msg.size=im->bytes();
+            msg.size=primary.row*h;
             auto begin=rec.b.ops[0].data;
             msg.n=begin[4]||begin[7]; // LOAD or partial clear needs the old image.
             if(second){
-                auto aux=guest(owner)->image(second);
-                if(!aux||aux->imported||!(other=guest(owner)->pixels(aux,pitch))||pitch!=w*aux->bpp())
-                    return VK_ERROR_MEMORY_MAP_FAILED;
+                auto aux=g->resource(second);
+                if(!secondary.prepare(g,aux,w,h))return VK_ERROR_MEMORY_MAP_FAILED;
+                other=secondary.packed;
                 Route active{begin[9]};
-                msg.usage=active.bits;msg.stride=aux->format;msg.seq=aux->bytes();
+                msg.usage=active.bits;msg.stride=aux->format;msg.seq=secondary.row*h;
                 msg.n=active.loads()||begin[7];
                 input=active.input()==2?second:active.input()==1?local:VK_NULL_HANDLE;
             }
@@ -393,15 +437,17 @@ struct Target {
         malevk::Session session;
         auto r=session.open(fd,-1,local?&msg:nullptr);
         if(r){trace("error: renderer connection or buffer import");return r;}
+        if(msg.n){primary.copy(true);secondary.copy(true);}
         if(msg.n&&!exchangePixels(session.s,pixels,msg.size,true))return VK_ERROR_DEVICE_LOST;
         if(msg.n&&other&&!exchangePixels(session.s,other,msg.seq,true))return VK_ERROR_DEVICE_LOST;
         for(u32 i=0;i<count;i++){
             r=draws[i].sendProgram(session.s,i,input,rec.b);
-            if(r){trace("error: shader or geometry upload");return r;}
+            if(r)return r;
         }
         r=rec.submit(session.s);
         if(!r&&local&&!exchangePixels(session.s,pixels,msg.size,false))return VK_ERROR_DEVICE_LOST;
         if(!r&&other&&!exchangePixels(session.s,other,msg.seq,false))return VK_ERROR_DEVICE_LOST;
+        if(!r&&local){primary.copy(false);secondary.copy(false);}
         if(r)trace("error: queue submission");
         else {
             static bool submitted[2]{};

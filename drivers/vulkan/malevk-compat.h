@@ -34,10 +34,17 @@ static void barrier(VkCommandBuffer cmd,VkPipelineStageFlags,VkPipelineStageFlag
     if((x.state==Context::Inside&&(!(flags&VK_DEPENDENCY_BY_REGION_BIT)||nb))||
        flags&~VK_DEPENDENCY_BY_REGION_BIT)x.recorder.bad=true;
     for(u32 i=0;i<nb;i++)if(buffers[i].srcQueueFamilyIndex!=buffers[i].dstQueueFamilyIndex)x.recorder.bad=true;
+    // OHOS acquires window images from an external queue and releases them
+    // after drawing. Replay performs the actual hardware ownership barriers.
+    auto external=[](u32 q){return q==VK_QUEUE_FAMILY_EXTERNAL||q==VK_QUEUE_FAMILY_FOREIGN_EXT;};
     for(u32 i=0;i<ni;i++){
         auto& image=images[i];
         if((x.state==Context::Inside&&image.oldLayout!=image.newLayout)||
-           image.srcQueueFamilyIndex!=image.dstQueueFamilyIndex||
-           image.subresourceRange.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT)x.recorder.bad=true;
+           (image.srcQueueFamilyIndex!=image.dstQueueFamilyIndex&&
+            !(x.state!=Context::Inside&&((!image.srcQueueFamilyIndex&&external(image.dstQueueFamilyIndex))||
+               (!image.dstQueueFamilyIndex&&external(image.srcQueueFamilyIndex)))))||
+           image.subresourceRange.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT){
+            rejected(23,"image_barrier");x.recorder.bad=true;
+        }
     }
 }

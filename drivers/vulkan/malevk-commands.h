@@ -106,7 +106,7 @@ struct Transfer {
 struct Command {
     Context ctx;
     VkDevice device{};
-    Transfer transfers[64]{};
+    Transfer transfers[512]{};
     u32 transferCount=0;
     DrawState state{},draws[MaxPrograms]{};
     u32 count=0;
@@ -129,8 +129,22 @@ struct Command {
         last=nullptr;saved=0;
     }
     ~Command(){discard();}
+    // Continue large passes in another synchronous transaction. Preserve
+    // the render area, bindings and constants, and LOAD both prior outputs.
+    bool resumePass(){
+        auto current=target;
+        auto begin=ctx.recorder.b.ops[0];
+        if(!current||!savePass())return false;
+        target=current;
+        begin.data[4]=1;
+        if(begin.data[9])begin.data[9]=(begin.data[9]&31u)|96u;
+        ctx.recorder.b.ops[0]=begin;
+        ctx.recorder.b.count=1;
+        ctx.state=Context::Inside;
+        return true;
+    }
     bool savePass(){
-        if(saved>=63||ctx.recorder.end()!=VK_SUCCESS)return false;
+        if(saved>=255||ctx.recorder.end()!=VK_SUCCESS)return false;
         auto p=new Pass{};
         if(!p)return false;
         p->recorder=ctx.recorder;p->count=count;p->target=target;
@@ -264,30 +278,32 @@ static void destroyPass(VkDevice,VkRenderPass p,const VkAllocationCallbacks*){de
 static void granularity(VkDevice,VkRenderPass,VkExtent2D* out){*out={1,1};}
 static VkResult framebuffer(VkDevice d,const VkFramebufferCreateInfo* ci,const VkAllocationCallbacks* cb,VkFramebuffer* out){
     auto pair=paired(ci->renderPass);
-    if(cb||ci->pNext||ci->flags||ci->attachmentCount!=(pair?2u:1u)||ci->layers!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
-    if(!ci->pAttachments||!ci->pAttachments[0])return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(cb||ci->pNext||ci->flags||!ci->width||!ci->height||ci->attachmentCount!=(pair?2u:1u)||ci->layers!=1)return rejected(14,"framebuffer_configuration");
+    if(!ci->pAttachments||!ci->pAttachments[0])return rejected(15,"framebuffer_view");
     auto handle=VkImage(ci->pAttachments[0]);
     if(pair){
-        if(ci->pAttachments[0]==ci->pAttachments[1])return VK_ERROR_FEATURE_NOT_PRESENT;
+        if(ci->pAttachments[0]==ci->pAttachments[1])return rejected(16,"framebuffer_alias");
         for(u32 i=0;i<2;i++){
-            auto im=guest(d)->image(VkImage(ci->pAttachments[i]));
-            if(!im||im->imported||im->format!=pair->formats[i]||im->w!=ci->width||im->h!=ci->height||
+            auto im=guest(d)->resource(VkImage(ci->pAttachments[i]));
+            if(!im||im->nv12||im->format!=pair->formats[i]||im->w<ci->width||im->h<ci->height||
                ((pair->route.colors()==2||pair->route.first()==i)&&!colorUsage(im->usage))||
                (pair->route.input()==i+1&&!(im->usage&VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)))
-                return VK_ERROR_FEATURE_NOT_PRESENT;
+                return rejected(17,"framebuffer_pair");
         }
     }
-    if(auto im=guest(d)->image(handle)){
-        if(im->imported||(!pair&&!colorUsage(im->usage))||im->w!=ci->width||im->h!=ci->height)
-            return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto im=guest(d)->resource(handle);
+    if(im&&(pair||!im->imported||im->w!=ci->width||im->h!=ci->height)){
+        if(im->nv12||(!pair&&!colorUsage(im->usage))||im->w<ci->width||im->h<ci->height)
+            return rejected(18,"framebuffer_usage");
         auto t=new Target{};
         if(!t)return VK_ERROR_OUT_OF_HOST_MEMORY;
-        t->w=im->w;t->h=im->h;t->acquired=true;t->owner=d;t->local=handle;
+        t->w=ci->width;t->h=ci->height;t->acquired=true;t->owner=d;t->local=handle;
         if(pair){t->second=VkImage(ci->pAttachments[1]);t->route=pair->route;}
         *out=VkFramebuffer(t);return VK_SUCCESS;
     }
+    if(im&&!colorUsage(im->usage))return rejected(19,"framebuffer_native_usage");
     auto t=(Target*)ci->pAttachments[0];
-    if(t->w!=ci->width||t->h!=ci->height)return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(t->w!=ci->width||t->h!=ci->height)return rejected(20,"framebuffer_extent");
     *out=VkFramebuffer(t);return VK_SUCCESS;
 }
 static void destroyFramebuffer(VkDevice,VkFramebuffer fb,const VkAllocationCallbacks*){
@@ -326,6 +342,7 @@ static void beginPass(VkCommandBuffer handle,const VkRenderPassBeginInfo* info,V
     if(info->renderPass==VkRenderPass(2)||info->renderPass==VkRenderPass(3)){
         ci.clearValueCount=1;ci.pClearValues=&empty;
     }
+    if(ci.clearValueCount>1)ci.clearValueCount=1;
     Context::beginPass(handle,&ci,mode);
     if(!x.recorder.bad&&info->renderPass==VkRenderPass(2))x.recorder.b.ops[0].data[4]=1;
 }

@@ -406,3 +406,28 @@ attributes and 8 streams with a combined 64 KiB vertex upload. Passes
 accept 512 operations. The native test covers a three-attribute indexed
 draw with a separate instance stream, attachment readback and native
 copies. Hardware presentation still requires a MatePad run.
+
+### V31 mixed framebuffers and command submission
+
+The V30 archive ending in 1904 reached guest boot completion without a
+frame. It contains 2,123 framebuffer creation failures and 4,201 command
+buffer end failures. The same number of image release and composer
+failures follows. The log did not identify the exact rejected attachment
+or command. Counts include retries.
+
+V31 can combine a CPU-mappable imported RGBA display image and a local
+attachment in either order. It copies only the framebuffer rows, with
+DMA buffer CPU synchronization. Single native targets at full size still
+use direct hardware buffer rendering. The guest accepts external queue
+ownership transitions and can sample a native target. A full draw packet
+or a ninth program starts a continuation that loads the previous output
+and retains the render area. The new transport sends programs in 32 KiB
+records, up to 4 MiB of payload plus shader code. Vertex and index data
+each have a 1 MiB limit. Both sides must be updated together.
+
+The native test exercises a padded 1840 by 2800 imported buffer with a
+local R8 attachment, a matrix push constant, an array of varyings, 86
+draws, continuation and an input attachment read. It verifies pixels and
+a padding sentinel. This uses Linux Vulkan and a simulated native buffer.
+On the tablet, check display.log for received and frameSeen, and check
+malemony.log for rejected stages. No output is synthesized on rejection.

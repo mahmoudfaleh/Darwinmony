@@ -652,11 +652,20 @@ struct Renderer : PipelineState {
 };
 #undef CHECK
 static void serve(int s,Renderer& r){
-    Upload packet;
+    UploadStorage storage;
+    if(!storage.data)return;
+    auto& packet=*storage.data;
     for(;;){
         ssize_t n=recv(s,&packet,sizeof packet,MSG_TRUNC);
         if(n<0 && errno==EINTR)continue;
         if(n<=0)return;
+        if(n==sizeof(BulkHeader)&&packet.magic==BulkMagic){
+            BulkHeader header;
+            memcpy(&header,&packet,sizeof header);
+            if(header.size<20+sizeof(Geometry)||header.size>sizeof packet||
+               !exchangePixels(s,(u8*)&packet,header.size,false)||packet.magic!=ProgramMagic)return;
+            n=header.size;
+        }
         int32_t status=VK_ERROR_FEATURE_NOT_PRESENT;
         bool batch=false;
         if(n>=4 && (packet.magic==TextureMagic||packet.magic==DualMagic||packet.magic==ProgramMagic))status=r.upload(packet,u32(n));

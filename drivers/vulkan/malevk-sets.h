@@ -210,7 +210,7 @@ static void updateSets(VkDevice d,u32 n,const VkWriteDescriptorSet* writes,u32 c
         if(w.descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
             set->samplers[j]=u32(u64(w.pImageInfo->sampler)-1);
         auto h=VkImage(w.pImageInfo->imageView);
-        if(w.descriptorType==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT||guest(d)->image(h))set->images[j]=h;
+        if(w.descriptorType==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT||guest(d)->resource(h))set->images[j]=h;
     }
     for(u32 i=0;i<copies;i++){
         auto& c=copy[i];auto a=(Set*)c.srcSet,b=(Set*)c.dstSet;

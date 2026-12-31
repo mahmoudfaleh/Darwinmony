@@ -238,7 +238,7 @@ static void record(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 bas
     if(!count||!instances)return;
     auto p=s.program;
     if(x.state!=Context::Inside||!p||
-       (indexed&&(!s.indices||first>s.count||count>s.count-first))){x.recorder.bad=true;return;}
+       (indexed&&(!s.indices||first>s.count||count>s.count-first))){rejected(26,"draw_binding");x.recorder.bad=true;return;}
     auto& rec=x.recorder;
     u32 slot=0;
     for(;slot<c->count;slot++){
@@ -248,11 +248,14 @@ static void record(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 bas
            old.indices==s.indices&&old.count==s.count&&old.indexSize==s.indexSize&&
            !memcmp(old.sets,s.sets,sizeof s.sets))break;
     }
-    if(slot==MaxPrograms){rec.bad=true;return;}
+    if(slot==MaxPrograms||rec.b.count+7>MaxOps){
+        if(!c->resumePass()){rejected(24,"pass_continuation");rec.bad=true;return;}
+        slot=0;
+    }
     if(slot==c->count)c->draws[c->count++]=s;
     c->draws[slot].indexed|=indexed;
     rec.bind(slot+1);
-    if((p->dynamicView&&!s.hasView)||(p->dynamicClip&&!s.hasClip)){rec.bad=true;return;}
+    if((p->dynamicView&&!s.hasView)||(p->dynamicClip&&!s.hasClip)){rejected(25,"viewport_scissor");rec.bad=true;return;}
     rec.viewport(p->dynamicView?s.view:p->view);
     rec.scissor(p->dynamicClip?s.clip:p->clip);
     rec.emit(ProgramPush,x.constants,64);

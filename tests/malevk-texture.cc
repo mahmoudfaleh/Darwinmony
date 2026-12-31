@@ -13,7 +13,7 @@ int main(int argc,char** argv){
     assert(!socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair));
     Renderer host;
     assert(host.init(nullptr,256,128)==VK_SUCCESS);
-    Upload bad{};
+    static Upload bad{};
     bad.magic=TextureMagic;bad.width=bad.height=1;
     bad.vsBytes=sizeof(textureVs);bad.fsBytes=sizeof(textureFs);
     memcpy(bad.data,textureVs,sizeof(textureVs));

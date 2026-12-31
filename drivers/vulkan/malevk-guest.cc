@@ -38,9 +38,26 @@ struct Guest {
         for(auto& i:images)if(h&&i.token==u64(h))return &i;
         return nullptr;
     }
+    // Keep the real native handle for direct single-target presentation.
+    // A CPU view also lets it participate in mixed passes and sampling.
+    Image nativeViews[128]{};
+    Image* resource(VkImage h){
+        if(auto i=image(h))return i;
+        for(auto& m:imports)if(m.token&&m.targetUsage&&m.dedicated==h&&h){
+            return &nativeViews[&m-imports];
+        }
+        return nullptr;
+    }
     u8* pixels(Image* i,u32& pitch){
         if(i->imported){
             for(auto& m:imports)if(m.token&&m.token==i->memory){
+                if(m.targetUsage&&!m.mapping){
+                    if(m.nv12||m.format!=VK_FORMAT_R8G8B8A8_UNORM||m.stride<4ull*m.width||
+                       u64(m.stride)*m.height>m.length)return nullptr;
+                    void* p=mmap(nullptr,m.length,PROT_READ|PROT_WRITE,MAP_SHARED,m.fd,0);
+                    if(p==MAP_FAILED)return nullptr;
+                    m.mapping=p;
+                }
                 pitch=m.stride;
                 return (u8*)m.mapping;
             }
@@ -189,7 +206,9 @@ VkResult VKAPI_CALL upload(VkDevice d,VkShaderModule vs,VkShaderModule fs,VkDevi
     auto v=g->find(g->modules,u64(vs)),f=g->find(g->modules,u64(fs)),m=g->find(g->memory,u64(memory));
     if(!v||!f||!m||!width||!height||width>MaxEdge||height>MaxEdge||offset>m->size||
        width*height*4>m->size-offset)return VK_ERROR_FEATURE_NOT_PRESENT;
-    Upload packet;
+    UploadStorage storage;
+    if(!storage.data)return VK_ERROR_OUT_OF_HOST_MEMORY;
+    auto& packet=*storage.data;
     packet.magic=TextureMagic;packet.width=width;packet.height=height;
     packet.vsBytes=v->size;packet.fsBytes=f->size;
     memcpy(packet.data,v->data,v->size);

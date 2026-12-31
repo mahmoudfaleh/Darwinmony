@@ -93,7 +93,7 @@ struct MeshTest {
         VkSpecializationMapEntry entry{9,0,4};
         VkSpecializationInfo spec{1,&entry,4,&selected};
         if(array==1)stages[1].pSpecializationInfo=&spec;
-        VkPushConstantRange range{pushStages,0,16};
+        VkPushConstantRange range{pushStages,0,dual?32u:16u};
         VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,nullptr,0,0,nullptr,1,&range};
         // The block shaders never access set 1. Leave it unbound.
         VkDescriptorSetLayout layouts[]={sample,sample};
@@ -163,6 +163,7 @@ struct MeshTest {
         if(instanced){off=64;callCmdBindVertexBuffers(cmd,2,1,&buffer,&off);}
         callCmdBindIndexBuffer(cmd,buffer,0,VK_INDEX_TYPE_UINT16);
         float red[]={1,0,0,1},green[]={0,1,0,1};
+        if(instanced){float identity[]={1,0,0,1};callCmdPushConstants(cmd,layout,pushStages,16,16,identity);}
         callCmdPushConstants(cmd,layout,pushStages,0,16,red);
         callCmdDraw(cmd,4,2,1,3);
         if(sampled)green[0]=green[2]=1;
