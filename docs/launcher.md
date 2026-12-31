@@ -431,3 +431,31 @@ draws, continuation and an input attachment read. It verifies pixels and
 a padding sentinel. This uses Linux Vulkan and a simulated native buffer.
 On the tablet, check display.log for received and frameSeen, and check
 malemony.log for rejected stages. No output is synthesized on rejection.
+
+### V32 DDGR screen damage and framebuffer reuse
+
+The V30 report ended with 4,201 command buffer failures and the same
+number of release failures. The report did not capture the parameters
+passed to vkCmdBeginRenderPass. Inspection of the local firmware's
+DDGR CommandBuilderVk::BeginRenderPassInner shows a private structure
+of type 0x7ffffff8 containing a count and pointer to VkRect2D entries.
+DDGR attaches it when a region list is available.
+
+Replaying that request on V31 reproduced VK_ERROR_FEATURE_NOT_PRESENT
+at vkEndCommandBuffer. The shared context rejected a nonempty pNext at
+begin and marked the recording invalid. V32 consumes this hint in the
+guest, renders the declared render area and retains normal scissor,
+clear and LOAD behavior. Unknown trailing structures still fail. The
+native regression checks pixel values and a signaled release semaphore.
+A separate test reproduced framebuffer rejection when reusing a sampled
+R8 texture. Local optimal textures now have internal color and input
+attachment backing. Imported and linear textures retain their restrictions.
+These tests do not establish which calls ran on the tablet.
+
+The launcher now checks an offscreen 232 by 232 pass through the guest
+loader and renderer socket before init. The graphics log reports DDGR
+damage pass and Vulkan pixel readback. Codes 30 through 36 distinguish
+entry points, image creation, framebuffer setup, recording, command end,
+submission and pixel readback. The check does not produce a display layer.
+A successful result verifies offscreen rendering only. Check display.log
+for a received layer and frameSeen from the real compositor.

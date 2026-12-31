@@ -155,7 +155,15 @@ static void blitImage(VkCommandBuffer cmd,VkImage src,VkImageLayout from,VkImage
     };
     auto g=guest(c->device);
     for(u32 i=0;i<n;i++){
-        const auto& r=regions[i];
+        auto r=regions[i];
+        // Match the other Darwinmony ICDs for DDGR's last thin mip.
+        // Only repair collapsed axes at the origin. The regular bounds
+        // checks still apply to both source and destination.
+        auto normalize=[](VkOffset3D* p){
+            if(!p[0].x&&!p[1].x)p[1].x=1;
+            if(!p[0].y&&!p[1].y)p[1].y=1;
+        };
+        normalize(r.srcOffsets);normalize(r.dstOffsets);
         if(!fits(r.srcSubresource,r.srcOffsets,sw,sh)||!fits(r.dstSubresource,r.dstOffsets,dw,dh)){
             c->ctx.recorder.bad=true;return;
         }

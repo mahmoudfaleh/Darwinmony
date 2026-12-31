@@ -103,6 +103,9 @@ int main(){
                              0,nullptr,0,nullptr,0,nullptr);
         VkClearValue color{};color.color.float32[frame%3]=1;color.color.float32[3]=1;
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,nullptr,pass,target,{{0,0},sc.imageExtent},1,&color};
+        struct Damage {VkStructureType type;const void* next;uint32_t count;const VkRect2D* rects;};
+        Damage damage{VkStructureType(0x7ffffff8),nullptr,1,&bi.renderArea};
+        if(frame%2)bi.pNext=&damage;
         vkCmdBeginRenderPass(cmd,&bi,VK_SUBPASS_CONTENTS_INLINE);
         if(frame%2)mesh.draw(cmd);
         vkCmdEndRenderPass(cmd);

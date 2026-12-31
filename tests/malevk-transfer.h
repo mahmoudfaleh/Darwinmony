@@ -72,8 +72,12 @@ static void transfers(VkDevice d,VkQueue q){
     vkCmdBlitImage(commands[2],image,VK_IMAGE_LAYOUT_GENERAL,image,VK_IMAGE_LAYOUT_GENERAL,1,&blit,VK_FILTER_NEAREST);
     blit.dstOffsets[0]={0,3,0};blit.dstOffsets[1]={1,4,1};
     vkCmdBlitImage(commands[2],image,VK_IMAGE_LAYOUT_GENERAL,image,VK_IMAGE_LAYOUT_GENERAL,1,&blit,VK_FILTER_LINEAR);
+    blit.srcOffsets[1]={0,1,1};
+    blit.dstOffsets[0]={0,4,0};blit.dstOffsets[1]={0,5,1};
+    vkCmdBlitImage(commands[2],image,VK_IMAGE_LAYOUT_GENERAL,image,VK_IMAGE_LAYOUT_GENERAL,1,&blit,VK_FILTER_NEAREST);
     vkCmdCopyImageToBuffer(commands[2],image,VK_IMAGE_LAYOUT_GENERAL,b,1,&region);
     run(2);
+    assert(p[1024]==0xff0000ff);
     assert(p[512]==0xffff0000&&p[513]==0xff0000ff&&p[768]==0xff800080);
     puts("Recorded update, reversed nearest blit and bilinear midpoint passed");
     assert(p[2]==0xff0080ff&&p[65535]==0xff0080ff&&p[65536]==0x12345678);

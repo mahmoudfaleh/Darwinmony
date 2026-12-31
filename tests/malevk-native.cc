@@ -15,6 +15,7 @@ static int localConnect(){return pending?connections[--pending]:dup(endpoint);}
 #undef d_connect
 #include "../native/malevk/render.cc"
 #include "malevk-mesh.h"
+#include "../drivers/helpers/malevk-frame.h"
 
 static int nativeRefs=0;
 extern "C" BufferHandle* OH_NativeBuffer_GetBufferHandle(const OH_NativeBuffer* p){return (BufferHandle*)p;}
@@ -188,6 +189,17 @@ int main(){
     puts("V24 shader lengths, 58 uniform bindings, 128 byte push range and cached readback passed");
     testSemaphore(d);
     VkQueue q=VkQueue(&guestDevice.context.queue);
+    {
+        int sockets[2];assert(!socketpair(AF_UNIX,SOCK_SEQPACKET,0,sockets));
+        connections[0]=sockets[0];pending=1;
+        std::thread server([&]{
+            DMsg msg{};assert(d_recv(sockets[1],msg,nullptr)&&msg.type==D_MALEMONY_LOCAL);
+            malemony_local(sockets[1],&msg);close(sockets[1]);
+        });
+        assert(!check_frame(guestGetDeviceProcAddr,d,q)&&!pending);
+        server.join();
+        puts("Launcher DDGR screen damage pass and Vulkan pixel readback passed");
+    }
     testTimeline(d,q);
     VkSurfaceCreateInfoOHOS sci{VK_STRUCTURE_TYPE_SURFACE_CREATE_INFO_OHOS};
     sci.window=(OHNativeWindow*)target;
@@ -394,7 +406,8 @@ int main(){
     }
     // Local image passes use the actual host renderer and the guest's byte transport.
     for(auto format:{VK_FORMAT_R8_UNORM,VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_B8G8R8A8_UNORM}){
-        auto info=im;info.pNext=nullptr;info.format=format;info.usage=151;
+        auto info=im;info.pNext=nullptr;info.format=format;
+        info.usage=format==VK_FORMAT_R8_UNORM?4:151;
         VkImage offscreen{};
         assert(!createImage(d,&info,nullptr,&offscreen));
         VkMemoryRequirements req{};requirements(d,offscreen,&req);
@@ -678,6 +691,21 @@ int main(){
         VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         rp.renderPass=frame==3?inputPass:VkRenderPass(1);rp.framebuffer=VkFramebuffer(frame<2?imgs[idx]:frame==4?ext:imported);
         rp.renderArea.extent=ci.imageExtent;rp.clearValueCount=1;rp.pClearValues=&clear;
+        // DDGR CommandBuilderVk::BeginRenderPassInner supplies screen damage
+        // rectangles in a private extension on the render-pass begin info.
+        VkRect2D dirty[]={{{0,0},{100,80}},{{190,100},{66,28}}};
+        struct Damage {VkStructureType type;const void* next;u32 count;const VkRect2D* rects;};
+        Damage damage{VkStructureType(0x7ffffff8),nullptr,2,dirty};
+        if(frame==4){
+            Command invalid{};invalid.device=d;
+            auto bad=VkCommandBuffer(&invalid);
+            assert(!wsi::begin(bad,&bi));
+            VkBaseInStructure unsupported{VK_STRUCTURE_TYPE_APPLICATION_INFO,nullptr};
+            damage.next=&unsupported;rp.pNext=&damage;
+            beginPass(bad,&rp,VK_SUBPASS_CONTENTS_INLINE);
+            assert(endCommand(bad)==VK_ERROR_FEATURE_NOT_PRESENT);
+            damage.next=nullptr;
+        }
         beginPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
         if(frame==2){
             bindSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,blockMesh.layout,0,1,&blockSet,0,nullptr);
@@ -702,7 +730,13 @@ int main(){
             bindSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,sampled.layout,0,1,&set,0,nullptr);
             sampled.draw(cmd,true);
         }
-        Context::endPass(cmd);assert(!Context::end(cmd));
+        Context::endPass(cmd);
+        auto endResult=endCommand(cmd);
+        if(frame==4){
+            assert(rp.pNext==&damage&&damage.rects==dirty);
+            fprintf(stderr,"DDGR screen damage vkEndCommandBuffer = %d\n",int(endResult));
+        }
+        assert(endResult==VK_SUCCESS);
         VkSubmitInfo batch{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         batch.commandBufferCount=1;batch.pCommandBuffers=&cmd;
         if(frame==2){
@@ -720,9 +754,17 @@ int main(){
             tableWrite.dstArrayElement=511;tableWrite.pImageInfo=&tile;
             updateSets(d,1,&tableWrite,0,nullptr);
         }
+        SemaphoreState release{};
+        VkSemaphore finished=VkSemaphore(&release);
+        if(frame==4){batch.signalSemaphoreCount=1;batch.pSignalSemaphores=&finished;}
         auto limit=host.ordinaryLimit;
         if(frame==6)host.ordinaryLimit=16;
         assert(!submit(q,1,&batch,nullptr));
+        if(frame==4){
+            int fenceFd=0;
+            assert(!releaseNative(q,1,&finished,ext,&fenceFd)&&fenceFd==-1);
+            puts("Damage pass submission signaled the OHOS release semaphore");
+        }
         close(endpoint);worker.join();close(pair[1]);host.ordinaryLimit=limit;
         if(frame==3){
             auto bad=c.ctx.recorder.b;

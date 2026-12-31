@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
+#include "malevk-frame.h"
 // Exercise a renderer-sized guest allocation, independent of presentation.
 static int check_heap(PFN_vkGetDeviceProcAddr proc,VkDevice d,const VkPhysicalDeviceMemoryProperties* mem){
     PFN_vkAllocateMemory allocate=(PFN_vkAllocateMemory)proc(d,"vkAllocateMemory");
@@ -127,6 +128,12 @@ static int check_device(PFN_vkGetInstanceProcAddr get,VkInstance instance,VkPhys
         else if(found!=count)stage=14;
         else if(!queue2)stage=15;
         if(!stage)stage=check_timeline(deviceProc,d,q,submit);
+#ifndef TEST_GLES
+        if(!stage){
+            stage=check_frame(deviceProc,d,q);
+            fprintf(stderr,"DDGR damage pass and Vulkan pixel readback: %s (%d)\n",stage?"failed":"passed",stage);
+        }
+#endif
     }
     if(!stage){
         PFN_vkGetPhysicalDeviceMemoryProperties memory=(PFN_vkGetPhysicalDeviceMemoryProperties)get(instance,"vkGetPhysicalDeviceMemoryProperties");

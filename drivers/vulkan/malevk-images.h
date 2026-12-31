@@ -25,7 +25,13 @@ static VkResult makeImage(VkDevice d,const VkImageCreateInfo* ci,const VkAllocat
        ((ci->usage&VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)&&(linear||!wsi::colorUsage(ci->usage))))return VK_ERROR_FORMAT_NOT_SUPPORTED;
     auto g=guest(d);
     for(auto& i:g->images)if(!i.token){
-        i={++g->serial,0,0,ci->extent.width,ci->extent.height,ci->usage,ci->format,imported};
+        // DDGR may reuse a sampled texture as a framebuffer. Optimal
+        // guest-backed images have the same packed backing in both roles.
+        // Only widen internal capabilities for these local color formats.
+        u32 usage=ci->usage;
+        if(!linear&&!imported&&wsi::sampleUsage(usage))
+            usage|=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+        i={++g->serial,0,0,ci->extent.width,ci->extent.height,usage,ci->format,imported};
         *out=VkImage(i.token);
         return VK_SUCCESS;
     }

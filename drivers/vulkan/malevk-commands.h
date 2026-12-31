@@ -321,6 +321,19 @@ static void beginPass(VkCommandBuffer handle,const VkRenderPassBeginInfo* info,V
     c->target=(Target*)info->framebuffer;
     x.w=c->target->w;x.h=c->target->h;
     auto ci=*info;ci.framebuffer=VkFramebuffer(&x);ci.renderPass=VkRenderPass(&x);
+    // DDGR CommandBuilderVk::BeginRenderPassInner appends a private
+    // rectangle list. Damage is an optimization: render the entire declared
+    // renderArea, preserving all clipping and LOAD semantics. Never retain
+    // the guest pointers or discard unrelated extensions.
+    if(ci.pNext){
+        auto hint=(const VkBaseInStructure*)ci.pNext;
+        if(u32(hint->sType)==0x7ffffff8u){
+            ci.pNext=hint->pNext;
+            static bool observed;
+            if(!__atomic_exchange_n(&observed,true,__ATOMIC_RELAXED))trace("DDGR damage regions accepted");
+        }
+        if(ci.pNext){rejected(27,"render_pass_extension");x.recorder.bad=true;return;}
+    }
     VkClearValue empty{};
     auto pair=paired(info->renderPass);
     if(bool(pair)!=bool(c->target->second)){x.recorder.bad=true;return;}
