@@ -51,7 +51,7 @@ int main(){
     VkPhysicalDeviceMaintenance3Properties limits{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES};
     VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,&limits};
     discovery::properties2(phys,&props2);
-    assert(limits.maxPerSetDescriptors==MaxBindings&&limits.maxMemoryAllocationSize==BlockBytes);
+    assert(limits.maxPerSetDescriptors==MaxBindings+TableLimit-1&&limits.maxMemoryAllocationSize==BlockBytes);
     assert(props2.properties.limits.maxVertexOutputComponents==64);
     assert(props2.properties.limits.maxFragmentInputComponents==64);
     VkDescriptorSetLayoutSupport supportInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT};
@@ -61,7 +61,7 @@ int main(){
     assert(supports);
     supports(created,&layoutInfo,&supportInfo);
     assert(supportInfo.supported);
-    one.descriptorCount=3;
+    one.descriptorCount=TableLimit+1;
     supports(created,&layoutInfo,&supportInfo);
     assert(!supportInfo.supported);
     {
@@ -305,6 +305,59 @@ int main(){
     VkDescriptorSetLayoutBindingFlagsCreateInfo late{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,nullptr,7,flags23};
     VkDescriptorSetLayoutCreateInfo blocksInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,&late,
         VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT,7,binds};
+    // All seven declarations from the V23 render_service trace.
+    {
+        VkDescriptorSetLayoutBinding recorded[7]{};
+        const u32 stages[]={1,17,1,1,17,17,17};
+        for(u32 i=0;i<7;i++)recorded[i]={i,i<4?VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+            i<6?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            i==6?512u:1u,stages[i],nullptr};
+        auto info=blocksInfo;info.pBindings=recorded;
+        VkDescriptorSetLayout tableLayout;
+        assert(!setLayout(d,&info,nullptr,&tableLayout));
+        VkPipelineLayoutCreateInfo pipelineInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        pipelineInfo.setLayoutCount=1;pipelineInfo.pSetLayouts=&tableLayout;
+        VkPipelineLayout tablePipeline;
+        assert(!wsi::layout(d,&pipelineInfo,nullptr,&tablePipeline));
+        VkDescriptorPoolSize capacities[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,4},
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,2},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,512}};
+        VkDescriptorPoolCreateInfo ci24{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,nullptr,
+            VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT|VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
+            2,3,capacities};
+        VkDescriptorPool pool24;
+        assert(!descriptorPool(d,&ci24,nullptr,&pool24));
+        VkDescriptorSetAllocateInfo alloc24{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,nullptr,pool24,1,&tableLayout};
+        VkDescriptorSet tbl,other;
+        assert(!allocateSets(d,&alloc24,&tbl));
+        assert(allocateSets(d,&alloc24,&other)==VK_ERROR_OUT_OF_POOL_MEMORY);
+        VkDescriptorImageInfo pair[]={di,di};
+        pair[1].imageView=VkImageView(sampleImage);
+        VkWriteDescriptorSet last{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,tbl,6,510,2,
+            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,pair};
+        updateSets(d,1,&last,0,nullptr);
+        auto t=(Set*)tbl;
+        assert(t->length==512&&t->table[510]==texture&&t->table[511]==sampleImage);
+        last.dstArrayElement=511;
+        updateSets(d,1,&last,0,nullptr);
+        assert(t->table[511]==sampleImage);
+        VkCopyDescriptorSet copy24{VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET,nullptr,tbl,6,510,tbl,6,0,2};
+        updateSets(d,0,nullptr,1,&copy24);
+        assert(t->table[0]==texture&&t->table[1]==sampleImage);
+        assert(!freeSets(d,pool24,1,&tbl));
+        assert(!allocateSets(d,&alloc24,&tbl)&&!((Set*)tbl)->table[511]);
+        assert(!resetSets(d,pool24,0));
+        dropSetLayout(d,tableLayout,nullptr);
+        flags23[6]|=VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT;
+        assert(!setLayout(d,&info,nullptr,&tableLayout));
+        u32 actual=17;
+        VkDescriptorSetVariableDescriptorCountAllocateInfo variable{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO,nullptr,1,&actual};
+        alloc24.pNext=&variable;
+        assert(!allocateSets(d,&alloc24,&tbl)&&((Set*)tbl)->length==17);
+        flags23[6]=flags23[0];
+        dropDescriptorPool(d,pool24,nullptr);dropSetLayout(d,tableLayout,nullptr);
+        destroyLayout(d,tablePipeline,nullptr);
+        puts("Recorded DDGR layout, 512-slot writes, bounds, copy, reset and variable allocation passed");
+    }
     VkDescriptorSetLayout blockLayout;
     flags23[1]=VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT;
     assert(setLayout(d,&blocksInfo,nullptr,&blockLayout)==VK_ERROR_FEATURE_NOT_PRESENT);

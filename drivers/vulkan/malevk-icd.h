@@ -135,7 +135,7 @@ static void properties2(VkPhysicalDevice d,VkPhysicalDeviceProperties2* p){
             ((VkPhysicalDeviceTimelineSemaphoreProperties*)q)->maxTimelineSemaphoreValueDifference=UINT64_MAX;
         if(q->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES){
             auto props=(VkPhysicalDeviceMaintenance3Properties*)q;
-            props->maxPerSetDescriptors=malevk::MaxBindings;
+            props->maxPerSetDescriptors=malevk::MaxBindings+wsi::TableLimit-1;
             props->maxMemoryAllocationSize=BlockBytes;
         }
     }

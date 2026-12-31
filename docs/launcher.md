@@ -253,3 +253,21 @@ buffer access for these packets and aligns buffer snapshots to 256 bytes.
 The native test uses a synthetic seven-binding layout, updates two bindings
 after recording and checks the rendered color. Variable descriptor counts,
 oversized ranges and duplicate bindings are rejected in regression tests.
+
+### V24 renderer restart loop
+
+The V23 MatePad logs show repeated render_service SIGSEGVs in DDGR after
+the main descriptor layout was rejected. Lock screen readiness may be
+reported between crashes. Until init reports boot completion the launcher
+now counts repeated renderer signal 11 exits even during that interval.
+Two such crashes stop automatic retry and report the failed service.
+
+The recorded layout uses storage bindings 0–3, uniform bindings 4–5 and a
+512-entry combined image sampler array at binding 6. V24 stores one such
+array per set, accounts for descriptor slots at allocation and bounds
+writes and copies by the allocated length. Programs that do not access
+the array can use the other bindings. Shaders that dynamically index
+the texture table still require host renderer support. The native test
+covers the logged layout, allocation limits, writes at 510 and 511,
+copies, recycling, reset and a variable count. A passing layout test
+does not establish that the firmware renderer completed a frame.

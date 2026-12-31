@@ -105,6 +105,21 @@ class Tests {
         assertEquals(Stage.DISPLAY,Stage.of(emptyList(),false,true))
         assertEquals(Stage.READY,Stage.of(emptyList(),true,true))
     }
+    @Test fun repeatedRendererFaultDuringLockScreen() {
+        val crash = ends("render_service", "signal : 11")
+        val cycle = begins("render_service") + reaches("lockscreen.ready") + crash
+        val s = Startup()
+        s.feed(cycle); s.feed("")
+        assertNull(s.fault)
+        cycle.chunked(17).forEach { s.feed(it) }
+        s.feed("")
+        assertEquals(Fault.Kind.CRASH, s.fault?.kind)
+        assertEquals("signal 11", s.fault?.how)
+        val ok = Startup()
+        ok.feed(cycle + "<6>[Init]All boot events are fired, boot complete now ..." + cycle)
+        ok.feed("")
+        assertNull(ok.fault)
+    }
     @Test fun startupUp() { val s = Startup(); s.feed(waits("launcher.ready") + begins("render_service") + reaches("launcher.ready") + ends("render_service", "signal : 6").repeat(5)); s.feed(""); assertTrue(s.up); s.driver("TU: error: x: device (chip_id = 1, gpu_id = 2) is unsupported"); s.over(1, false, listOf("x")); assertNull(s.fault); assertEquals(.99f, s.load!!.part) }
     @Test fun startupFaults() { fun of(x: Startup.() -> Unit) = Startup().also { it.x() }.fault
         assertEquals(Fault.Kind.KILLED, of { feed(ends("samgr", "signal : 9").repeat(3)); feed("") }!!.kind); assertNull(of { feed(ends("samgr", "signal : 9").repeat(2)); feed("") })

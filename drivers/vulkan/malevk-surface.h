@@ -169,6 +169,9 @@ struct DrawState {
             auto set=sets[i];
             if(!set||!set->allocated||memcmp(&set->layout,&layout,sizeof layout))return VK_ERROR_FEATURE_NOT_PRESENT;
             for(u32 j=0;j<layout.count;j++){
+                // An unused table must not consume either inline texture slot.
+                // Host reflection still rejects an unrepresented array access.
+                if(layout.tableSize&&layout.bindings[j]==layout.tableBinding)continue;
                 if(blockType(layout.types[j])){
                     auto& info=set->buffers[j];
                     auto b=(Buffer*)info.buffer;

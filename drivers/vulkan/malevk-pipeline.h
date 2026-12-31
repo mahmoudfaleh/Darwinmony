@@ -35,7 +35,7 @@ static VkResult layout(VkDevice,const VkPipelineLayoutCreateInfo* ci,const VkAll
     for(u32 i=0;i<l.count;i++){
         if(!ci->pSetLayouts[i])return VK_ERROR_FEATURE_NOT_PRESENT;
         l.sets[i]=*(SetLayout*)ci->pSetLayouts[i];
-        total+=l.sets[i].count;
+        total+=l.sets[i].count-(l.sets[i].tableSize?1:0);
         for(u32 j=0;j<l.sets[i].count;j++)blocks+=blockType(l.sets[i].types[j]);
     }
     if(total-blocks>2||blocks>MaxBlocks)return VK_ERROR_FEATURE_NOT_PRESENT;
