@@ -7,22 +7,22 @@ namespace malevk {
 // The transport orders images by (set,binding). Reflection preserves the
 // actual guest numbers, including holes, when building host descriptor sets.
 struct ShaderLayout {
-    struct Slot {u32 set,binding,stages;};
+    struct Slot {u32 set,binding,stages;bool input;};
     Slot slots[2]{};
     u32 count=0,sets=0,components=0;
     u32 varyings[16]{};
-    bool add(u32 set,u32 binding,u32 stage){
+    bool add(u32 set,u32 binding,u32 stage,bool input){
         if(set>=4 || binding>=1024)return false;
         for(u32 i=0;i<count;i++){
             auto& s=slots[i];
             if(s.set==set && s.binding==binding){
-                if(s.stages&stage)return false;
+                if(s.input!=input||(s.stages&stage))return false;
                 s.stages|=stage;
                 return true;
             }
         }
         if(count==2)return false;
-        slots[count++]={set,binding,stage};
+        slots[count++]={set,binding,stage,input};
         if(count==2 && (slots[1].set<slots[0].set ||
            (slots[1].set==slots[0].set && slots[1].binding<slots[0].binding))){
             Slot tmp=slots[0];slots[0]=slots[1];slots[1]=tmp;
@@ -37,7 +37,7 @@ struct ShaderLayout {
         spvContextDestroy(context);
         if(status!=SPV_SUCCESS)return false;
         struct Id {
-            u32 set,binding,element,kind,location,stride,constant,size;
+            u32 inputIndex,set,binding,element,kind,location,stride,constant,size;
             u32 offset[16];
         };
         auto ids=(Id*)calloc(code[3],sizeof(Id));
@@ -47,11 +47,12 @@ struct ShaderLayout {
             auto p=code+i;
             u32 n=p[0]>>16;
             switch(p[0]&65535){
-            case 17:ok=p[1]==1;break; // Shader capability
+            case 17:ok=p[1]==1||(fragment&&p[1]==40);break; // Shader capability
             case 15:
                 ok=!entry && p[1]==(fragment?4u:0u) && !strcmp((const char*)(p+3),"main");
                 entry=true;break;
             case 71: // OpDecorate
+                if(p[2]==43)ids[p[1]].inputIndex=p[3]==0?1:2;
                 if(p[2]==6)ids[p[1]].stride=p[3];
                 if(p[2]==34)ids[p[1]].set=p[3]+1;
                 if(p[2]==33)ids[p[1]].binding=p[3]+1;
@@ -94,6 +95,7 @@ struct ShaderLayout {
                 break;
             }
             case 25:
+                if(fragment&&ids[p[2]].kind==10&&p[3]==6&&!p[4]&&!p[5]&&!p[6]&&p[7]==2)ids[p[1]].kind=3;
                 if(ids[p[2]].kind==10 && p[3]==1 && !p[4] && !p[5] && !p[6] && p[7]==1)ids[p[1]].kind=1;
                 break;
             case 27:if(ids[p[2]].kind==1)ids[p[1]].kind=2;break;
@@ -103,8 +105,8 @@ struct ShaderLayout {
                 auto& type=ids[ids[p[1]].element];
                 switch(p[3]){
                 case 0:
-                    ok=v.set && v.binding && type.kind==2 && add(v.set-1,v.binding-1,
-                        fragment?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT);
+                    ok=v.set && v.binding && (type.kind==2||(type.kind==3&&v.inputIndex==1)) && add(v.set-1,v.binding-1,
+                        fragment?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT,type.kind==3);
                     break;
                 case 1:case 3:{
                     if(!v.location)break; // built-ins
@@ -138,10 +140,13 @@ struct ShaderLayout {
             components=g.components;
         }
         if(!stage(u.data,u.vsBytes/4,false)||!stage(u.data+u.vsBytes/4,u.fsBytes/4,true))return false;
-        if(u.magic!=ProgramMagic)return count==u.count();
+        if(u.magic!=ProgramMagic){
+            for(u32 i=0;i<count;i++)if(slots[i].input)return false;
+            return count==u.count();
+        }
         if(count!=g.samples)return false;
         for(u32 i=0;i<count;i++)
-            if(slots[i].set!=g.images[i].set||slots[i].binding!=g.images[i].binding)return false;
+            if(slots[i].input!=(!g.images[i].w)||slots[i].set!=g.images[i].set||slots[i].binding!=g.images[i].binding)return false;
         return true;
     }
 };

@@ -39,11 +39,11 @@ int main(int argc,char** argv){
     bad.magic=TextureMagic;
     assert(host.upload(bad,bad.bytes())==VK_ERROR_FEATURE_NOT_PRESENT);
     ShaderLayout limits;
-    assert(!limits.add(4,0,VK_SHADER_STAGE_FRAGMENT_BIT));
-    assert(!limits.add(1,1024,VK_SHADER_STAGE_FRAGMENT_BIT));
-    assert(limits.add(1,3,VK_SHADER_STAGE_FRAGMENT_BIT));
-    assert(!limits.add(1,3,VK_SHADER_STAGE_FRAGMENT_BIT));
-    assert(limits.add(1,3,VK_SHADER_STAGE_VERTEX_BIT));
+    assert(!limits.add(4,0,VK_SHADER_STAGE_FRAGMENT_BIT,false));
+    assert(!limits.add(1,1024,VK_SHADER_STAGE_FRAGMENT_BIT,false));
+    assert(limits.add(1,3,VK_SHADER_STAGE_FRAGMENT_BIT,false));
+    assert(!limits.add(1,3,VK_SHADER_STAGE_FRAGMENT_BIT,false));
+    assert(limits.add(1,3,VK_SHADER_STAGE_VERTEX_BIT,false));
     assert(limits.count==1);
     std::thread t([&]{
         DMsg hello{};

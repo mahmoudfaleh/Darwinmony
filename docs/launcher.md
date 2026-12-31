@@ -209,3 +209,23 @@ external target remains bound between release calls. Window swapchain
 images still require acquisition. In malemony.log, host render completed
 means a rendered batch was acknowledged, while render pass and
 unsupported buffer entries describe requests for further diagnosis.
+
+### V22 single-color input attachments
+
+The V21 trace included DDGR passes with one RGBA8 attachment, one input
+and one subpass. V22 can read color attachment zero from a fragment shader
+at input index zero. Both references use GENERAL on Android. A by-region
+dependency orders reads after earlier draws. The guest checks the bound
+view against the active target, and the host checks SPIR-V declarations
+against the packet before selecting the framebuffer view. A zero-by-zero
+sample carries no pixels. This does not provide ordering between overlapping
+primitives within one draw or support separate depth and stencil targets.
+
+Format 24 buffers use the allocator's padded NV12 layout. Sampling converts
+them to RGBA with limited-range BT.601 coefficients. Other color spaces may
+look different. The bridge rejects undersized planes and excludes these
+converted views from raw transfers and color output. Tests use the recorded
+1260 × 2844 size and 1280-byte stride with synthetic pixels.
+
+Run sh tests/malevk.sh with the Vulkan and SPIRV-Tools dependencies.
+The feedback test checks that a second shader reads green and outputs yellow.

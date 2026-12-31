@@ -195,6 +195,34 @@ int main(){
     VkDeviceMemory sampleMemory;
     assert(!allocate(d,&sourceAlloc,nullptr,&sampleMemory));
     assert(!bindImage(d,sampleImage,sampleMemory,0));
+    // V21 trace: format 24, 1260x2844, stride 1280, size 5460480.
+    BufferHandle nvHandle{};
+    nvHandle.fd=memfd_create("nv12",0);nvHandle.width=1260;nvHandle.height=2844;nvHandle.format=24;
+    nvHandle.stride=1280;nvHandle.size=5460480;
+    assert(nvHandle.fd>=0&&!ftruncate(nvHandle.fd,nvHandle.size));
+    auto yuvBuffer=(OH_NativeBuffer*)&nvHandle;
+    --nvHandle.size;
+    assert(nativeProperties(d,yuvBuffer,&props)==VK_ERROR_INVALID_EXTERNAL_HANDLE);
+    ++nvHandle.size;
+    assert(!nativeProperties(d,yuvBuffer,&props)&&fmt.formatFeatures==VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
+    auto yuvInfo=sampleInfo;yuvInfo.extent={1260,2844,1};yuvInfo.format=fmt.format;
+    VkImage yuvImage;
+    assert(!createImage(d,&yuvInfo,nullptr,&yuvImage));
+    dedic.image=yuvImage;importedSource.buffer=yuvBuffer;sourceAlloc.allocationSize=props.allocationSize;
+    VkDeviceMemory yuvMemory;
+    assert(!allocate(d,&sourceAlloc,nullptr,&yuvMemory));
+    assert(!bindImage(d,yuvImage,yuvMemory,0));
+    const u8 red[]{81,90,240};
+    assert(pwrite(nvHandle.fd,red,1,1422*1280+630)==1);
+    assert(pwrite(nvHandle.fd,red+1,2,(2844+711)*1280+630)==2);
+    TextureSource converted{};
+    converted.image=guestDevice.image(yuvImage);
+    converted.base=guestDevice.pixels(converted.image,converted.pitch);
+    u8 rgba[16]{};
+    converted.pack(rgba,2,2);
+    assert(!memcmp(rgba+12,"\xff\0\0\xff",4));
+    destroyImage(d,yuvImage,nullptr);drop(d,yuvMemory,nullptr);close(nvHandle.fd);
+    puts("MatePad NV12 padded chroma conversion and truncated buffer rejection passed");
     auto mask=local;mask.format=VK_FORMAT_R8_UNORM;mask.extent={513,1,1};mask.usage=7;
     VkImage coverage;
     assert(!createImage(d,&mask,nullptr,&coverage));
@@ -234,6 +262,35 @@ int main(){
     di.imageLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,7,0,1,binding.descriptorType,&di};
     updateSets(d,1,&write,0,nullptr);
+    binding.descriptorType=VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+    VkDescriptorSetLayout inputLayout;
+    assert(!setLayout(d,&lci,nullptr,&inputLayout));
+    size.type=binding.descriptorType;
+    VkDescriptorPool inputPool;
+    assert(!descriptorPool(d,&pci,nullptr,&inputPool));
+    ai.descriptorPool=inputPool;ai.pSetLayouts=&inputLayout;
+    VkDescriptorSet inputSet;
+    assert(!allocateSets(d,&ai,&inputSet));
+    VkDescriptorImageInfo attachment{VK_NULL_HANDLE,VkImageView(imported),VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet inputWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,inputSet,7,0,1,binding.descriptorType,&attachment};
+    updateSets(d,1,&inputWrite,0,nullptr);
+    VkAttachmentDescription colorAttachment{};
+    colorAttachment.format=im.format;colorAttachment.samples=VK_SAMPLE_COUNT_1_BIT;
+    colorAttachment.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
+    VkAttachmentReference shared{0,VK_IMAGE_LAYOUT_GENERAL};
+    VkSubpassDescription sub{};
+    sub.colorAttachmentCount=sub.inputAttachmentCount=1;
+    sub.pColorAttachments=sub.pInputAttachments=&shared;
+    VkRenderPassCreateInfo passCreate{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    passCreate.attachmentCount=passCreate.subpassCount=1;
+    passCreate.pAttachments=&colorAttachment;passCreate.pSubpasses=&sub;
+    VkRenderPass inputPass;
+    assert(!wsi::pass(d,&passCreate,nullptr,&inputPass));
+    shared.attachment=1;
+    VkRenderPass invalidPass;
+    assert(wsi::pass(d,&passCreate,nullptr,&invalidPass)==VK_ERROR_FEATURE_NOT_PRESENT);
+    shared.attachment=0;
+    MeshTest feedback(d,inputPass,guestGetDeviceProcAddr,inputLayout,true);
     for(int frame=0;frame<5;frame++){
         int pair[2];assert(!socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair));endpoint=pair[0];
         std::thread worker([&]{
@@ -254,10 +311,14 @@ int main(){
         assert(!Context::begin(cmd,&bi));
         VkClearValue clear{};clear.color.float32[frame%4]=1;clear.color.float32[3]=1;
         VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        rp.renderPass=VkRenderPass(1);rp.framebuffer=VkFramebuffer(frame<2?imgs[idx]:frame==4?ext:imported);
+        rp.renderPass=frame==3?inputPass:VkRenderPass(1);rp.framebuffer=VkFramebuffer(frame<2?imgs[idx]:frame==4?ext:imported);
         rp.renderArea.extent=ci.imageExtent;rp.clearValueCount=1;rp.pClearValues=&clear;
         beginPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
         if(frame>=3)mesh.draw(cmd);
+        if(frame==3){
+            bindSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,feedback.layout,0,1,&inputSet,0,nullptr);
+            feedback.draw(cmd);
+        }
         if(frame==4){
             auto original=di.imageView;
             vi.image=sampleImage;vi.format=sampleInfo.format;
@@ -301,9 +362,14 @@ int main(){
             assert(!memcmp(px-64*4,"\0\xff\0\xff",4));
             assert(!memcmp(px+64*4,"\0\0\xff\xff",4));
             puts("Two pipelines, sampled descriptor binding 7 and split frame passed");
-        }else for(int j=0;j<4;j++)assert(px[j]==(j==(frame==3?1:frame)||j==3?255:0));
+        }else if(frame==3){
+            assert(!memcmp(px,"\xff\xff\0\xff",4));
+            puts("Input attachment read of previous green draw produced yellow pixels");
+        }else for(int j=0;j<4;j++)assert(px[j]==(j==frame||j==3?255:0));
         vkUnmapMemory(host.dev,host.mem);
     }
+    dropDescriptorPool(d,inputPool,nullptr);dropSetLayout(d,inputLayout,nullptr);
+    destroyPass(d,inputPass,nullptr);
     int releaseFd=7;
     for(int cycle=0;cycle<3;cycle++)assert(!releaseNative(q,0,nullptr,ext,&releaseFd)&&releaseFd==-1);
     VkAttachmentDescription att{};

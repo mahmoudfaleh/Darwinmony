@@ -76,27 +76,30 @@ struct Texture {
         pending=true;
         return VK_SUCCESS;
     }
-    VkResult descriptors(Texture* textures,const ShaderLayout& spec){
+    VkResult descriptors(Texture* textures,const ShaderLayout& spec,VkImageView target){
         setCount=spec.sets;
-        constexpr auto kind=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        constexpr auto sampled=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        constexpr auto input=VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
         for(u32 set=0;set<setCount;set++){
             VkDescriptorSetLayoutBinding bindings[2]{};
             u32 n=0;
             for(u32 i=0;i<spec.count;i++){
                 auto& s=spec.slots[i];
-                if(s.set==set)bindings[n++]={s.binding,kind,1,s.stages,nullptr};
+                if(s.set==set)bindings[n++]={s.binding,s.input?input:sampled,1,s.stages,nullptr};
             }
             VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,n,bindings};
             CHECK(vkCreateDescriptorSetLayout(dev,&lc,nullptr,&layouts[set]));
         }
-        VkDescriptorPoolSize size{kind,spec.count};
-        VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,nullptr,0,setCount,1,&size};
+        VkDescriptorPoolSize sizes[]={{sampled,spec.count},{input,spec.count}};
+        VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,nullptr,0,setCount,2,sizes};
         CHECK(vkCreateDescriptorPool(dev,&pc,nullptr,&pool));
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,nullptr,pool,setCount,layouts};
         CHECK(vkAllocateDescriptorSets(dev,&ai,sets));
         for(u32 i=0;i<spec.count;i++){
             auto& s=spec.slots[i];
             VkDescriptorImageInfo info{textures[i].sampler,textures[i].view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            auto kind=s.input?input:sampled;
+            if(s.input)info={VK_NULL_HANDLE,target,VK_IMAGE_LAYOUT_GENERAL};
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,sets[s.set],s.binding,0,1,kind,&info};
             vkUpdateDescriptorSets(dev,1,&write,0,nullptr);
         }

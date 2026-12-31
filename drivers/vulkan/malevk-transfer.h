@@ -40,7 +40,7 @@ static void copyBuffer(VkCommandBuffer cmd,VkBuffer src,VkBuffer dst,u32 n,const
 static u8* imageBytes(Command* c,VkImage image,u32 usage,u32& w,u32& h,u32& pitch,u32& bpp){
     auto g=guest(c->device);
     auto i=g->image(image);
-    if(!i||!(i->usage&usage))return nullptr;
+    if(!i||i->nv12||!(i->usage&usage))return nullptr;
     w=i->w;h=i->h;bpp=i->bpp();
     return g->pixels(i,pitch);
 }

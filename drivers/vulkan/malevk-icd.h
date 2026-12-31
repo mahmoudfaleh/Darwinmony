@@ -48,6 +48,7 @@ static void VKAPI_CALL properties(VkPhysicalDevice handle,VkPhysicalDeviceProper
     out->limits.maxPerStageDescriptorSamplers=2;
     out->limits.maxBoundDescriptorSets=4;
     auto& l=out->limits;
+    l.maxPerStageDescriptorInputAttachments=l.maxDescriptorSetInputAttachments=1;
     l.maxVertexInputAttributes=l.maxVertexInputBindings=1;
     l.maxVertexInputAttributeOffset=2040;l.maxVertexInputBindingStride=2048;
     l.maxDrawIndexedIndexValue=0x7ffffffe;

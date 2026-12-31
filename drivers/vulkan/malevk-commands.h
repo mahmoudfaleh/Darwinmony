@@ -167,7 +167,10 @@ static VkResult pass(VkDevice,const VkRenderPassCreateInfo* ci,const VkAllocatio
        (a.loadOp!=VK_ATTACHMENT_LOAD_OP_CLEAR&&a.loadOp!=VK_ATTACHMENT_LOAD_OP_LOAD&&a.loadOp!=VK_ATTACHMENT_LOAD_OP_DONT_CARE)||
        (a.storeOp!=VK_ATTACHMENT_STORE_OP_STORE&&a.storeOp!=VK_ATTACHMENT_STORE_OP_DONT_CARE)||
        s.pipelineBindPoint!=VK_PIPELINE_BIND_POINT_GRAPHICS||s.colorAttachmentCount!=1||
-       !s.pColorAttachments||s.pColorAttachments->attachment||s.inputAttachmentCount||s.pDepthStencilAttachment||
+       !s.pColorAttachments||s.pColorAttachments->attachment||
+       s.inputAttachmentCount>1||(s.inputAttachmentCount&&(!s.pInputAttachments||
+       (s.pInputAttachments[0].attachment!=0&&s.pInputAttachments[0].attachment!=VK_ATTACHMENT_UNUSED)))||
+       (s.pDepthStencilAttachment&&s.pDepthStencilAttachment->attachment!=VK_ATTACHMENT_UNUSED)||
        s.pResolveAttachments||s.preserveAttachmentCount)return VK_ERROR_FEATURE_NOT_PRESENT;
     // All supported passes have the same compatibility class.
     *out=a.loadOp==VK_ATTACHMENT_LOAD_OP_LOAD?VkRenderPass(2):a.loadOp==VK_ATTACHMENT_LOAD_OP_CLEAR?VkRenderPass(1):VkRenderPass(3);

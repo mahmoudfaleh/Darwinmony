@@ -30,7 +30,7 @@ struct Guest {
         u64 token,memory;
         u32 offset,w,h,usage;
         VkFormat format;
-        bool imported;
+        bool imported,nv12;
         u32 bpp()const{return format==VK_FORMAT_R8_UNORM?1:4;}
         u32 bytes()const{return w*h*bpp();}
     } images[256]{};
@@ -98,7 +98,7 @@ static VkResult importMemory(VkDevice d,const VkMemoryAllocateInfo* info,VkDevic
         if(!m.api.handle&&!m.api.open())return VK_ERROR_INVALID_EXTERNAL_HANDLE;
         auto h=m.api.handle(b);
         if(info->allocationSize!=allocationBytes(h)||m.api.retain(b))return VK_ERROR_INVALID_EXTERNAL_HANDLE;
-        m.buffer=b;m.dedicated=image;m.width=h->width;m.height=h->height;m.stride=h->stride;m.format=nativeFormat(h->format);m.length=h->size;
+        m.buffer=b;m.dedicated=image;m.width=h->width;m.height=h->height;m.stride=h->stride;m.nv12=h->format==24;m.format=nativeFormat(h->format);m.length=h->size;
         m.fd=fcntl(h->fd,F_DUPFD_CLOEXEC,0);
         if(m.fd<0){m.reset();return VK_ERROR_OUT_OF_HOST_MEMORY;}
         m.token=++g->serial;*out=VkDeviceMemory(m.token);return VK_SUCCESS;

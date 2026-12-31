@@ -2,7 +2,7 @@
 // while pipelines and sets keep independent copies of the binding layout.
 namespace wsi {
 struct SetLayout {
-    u32 count=0,bindings[2]{},stages[2]{};
+    u32 count=0,bindings[2]{},stages[2]{},types[2]{};
     int find(u32 key)const{
         for(u32 i=0;i<count;i++)if(bindings[i]==key)return int(i);
         return -1;
@@ -17,16 +17,17 @@ struct Set {
 struct DescriptorPool {
     u32 limit,capacity,used;
     bool individual;
-    Set sets[64];
+    Set sets[512];
 };
 static bool checkLayout(const VkDescriptorSetLayoutCreateInfo* ci,SetLayout& l){
     if(!ci||ci->flags||ci->pNext||ci->bindingCount>2||(ci->bindingCount&&!ci->pBindings))return false;
     for(u32 i=0;i<ci->bindingCount;i++){
         auto& b=ci->pBindings[i];
         if(b.binding>=1024||l.find(b.binding)>=0||b.descriptorCount!=1||
-           b.descriptorType!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER||
+           (b.descriptorType!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER&&
+            !(b.descriptorType==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT&&b.stageFlags==VK_SHADER_STAGE_FRAGMENT_BIT))||
            b.pImmutableSamplers||!b.stageFlags||(b.stageFlags&~17u))return false;
-        l.bindings[i]=b.binding;l.stages[i]=b.stageFlags;l.count++;
+        l.types[i]=b.descriptorType;l.bindings[i]=b.binding;l.stages[i]=b.stageFlags;l.count++;
     }
     return true;
 }
@@ -36,9 +37,20 @@ static void layoutSupport(VkDevice,const VkDescriptorSetLayoutCreateInfo* ci,VkD
 }
 static VkResult setLayout(VkDevice,const VkDescriptorSetLayoutCreateInfo* ci,const VkAllocationCallbacks* cb,VkDescriptorSetLayout* out){
     SetLayout l{};
-    if(cb||!checkLayout(ci,l))return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(cb||!checkLayout(ci,l)){
+#ifdef MALEVK_GUEST_LOG
+        static u32 logged;
+        if(ci&&ci->bindingCount&&ci->pBindings&&__atomic_fetch_add(&logged,1,__ATOMIC_RELAXED)<5){
+            const auto& b=ci->pBindings[0];char detail[96];
+            snprintf(detail,sizeof detail,"count%u_flags%u_first%u_type%u_len%u_stage%u",
+                ci->bindingCount,ci->flags,b.binding,unsigned(b.descriptorType),b.descriptorCount,b.stageFlags);
+            trace("unsupported descriptor layout",detail);
+        }
+#endif
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
     if(l.count==2&&l.bindings[0]>l.bindings[1]){
-        u32* arrays[]={l.bindings,l.stages};for(auto a:arrays){u32 t=a[0];a[0]=a[1];a[1]=t;}
+        u32* arrays[]={l.bindings,l.stages,l.types};for(auto a:arrays){u32 t=a[0];a[0]=a[1];a[1]=t;}
     }
     *out=VkDescriptorSetLayout(new SetLayout(l));
     return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -46,11 +58,11 @@ static VkResult setLayout(VkDevice,const VkDescriptorSetLayoutCreateInfo* ci,con
 static void dropSetLayout(VkDevice,VkDescriptorSetLayout l,const VkAllocationCallbacks*){delete (SetLayout*)l;}
 static VkResult descriptorPool(VkDevice,const VkDescriptorPoolCreateInfo* ci,const VkAllocationCallbacks* cb,VkDescriptorPool* out){
     if(cb||ci->pNext||ci->flags&~VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT||
-       !ci->maxSets||ci->maxSets>64)return VK_ERROR_FEATURE_NOT_PRESENT;
+       !ci->maxSets||ci->maxSets>512)return VK_ERROR_FEATURE_NOT_PRESENT;
     u32 n=0;
     for(u32 i=0;i<ci->poolSizeCount;i++){
         auto& size=ci->pPoolSizes[i];
-        if(size.type!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER||size.descriptorCount>128-n)
+        if((size.type!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER&&size.type!=VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT)||size.descriptorCount>4096-n)
             return VK_ERROR_FEATURE_NOT_PRESENT;
         n+=size.descriptorCount;
     }
@@ -102,15 +114,15 @@ static void updateSets(VkDevice d,u32 n,const VkWriteDescriptorSet* writes,u32 c
         int j=set->layout.find(w.dstBinding);
         if(j<0)continue;
         set->images[j]=VK_NULL_HANDLE;
-        if(w.descriptorType!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER||w.descriptorCount!=1||
-           w.dstArrayElement||!w.pImageInfo||!w.pImageInfo->sampler)continue;
+        if(w.descriptorType!=set->layout.types[j]||w.descriptorCount!=1||
+           w.dstArrayElement||!w.pImageInfo||(w.descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER&&!w.pImageInfo->sampler))continue;
         auto h=VkImage(w.pImageInfo->imageView);
-        if(guest(d)->image(h))set->images[j]=h;
+        if(w.descriptorType==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT||guest(d)->image(h))set->images[j]=h;
     }
     for(u32 i=0;i<copies;i++){
         auto& c=copy[i];auto a=(Set*)c.srcSet,b=(Set*)c.dstSet;
         int x=a->layout.find(c.srcBinding),y=b->layout.find(c.dstBinding);
-        if(y>=0)b->images[y]=(x>=0&&c.descriptorCount==1&&!c.srcArrayElement&&!c.dstArrayElement)?
+        if(y>=0)b->images[y]=(x>=0&&a->layout.types[x]==b->layout.types[y]&&c.descriptorCount==1&&!c.srcArrayElement&&!c.dstArrayElement)?
             a->images[x]:VK_NULL_HANDLE;
     }
 }

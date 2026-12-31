@@ -140,7 +140,7 @@ struct Renderer : PipelineState {
         VkImageCreateInfo im{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         im.imageType=VK_IMAGE_TYPE_2D; im.format=VK_FORMAT_R8G8B8A8_UNORM;
         im.extent={w,h,1}; im.arrayLayers=im.mipLevels=1;
-        im.samples=VK_SAMPLE_COUNT_1_BIT; im.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        im.samples=VK_SAMPLE_COUNT_1_BIT; im.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
         VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
 #ifdef __ANDROID__
         auto buffer=(AHardwareBuffer*)target;
@@ -186,10 +186,15 @@ struct Renderer : PipelineState {
         att.format=im.format; att.samples=im.samples; att.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
         att.storeOp=VK_ATTACHMENT_STORE_OP_STORE; att.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         att.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE; att.finalLayout=VK_IMAGE_LAYOUT_GENERAL;
-        VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_GENERAL};
         VkSubpassDescription sub{};
         sub.colorAttachmentCount=1; sub.pColorAttachments=&ref;
         VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        sub.inputAttachmentCount=1;sub.pInputAttachments=&ref;
+        VkSubpassDependency feedback{0,0,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_ACCESS_INPUT_ATTACHMENT_READ_BIT,VK_DEPENDENCY_BY_REGION_BIT};
+        rp.dependencyCount=1;rp.pDependencies=&feedback;
         rp.attachmentCount=rp.subpassCount=1; rp.pAttachments=&att; rp.pSubpasses=&sub;
         CHECK(vkCreateRenderPass(dev,&rp,nullptr,&pass));
         att.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;att.initialLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -222,8 +227,11 @@ struct Renderer : PipelineState {
     }
     VkResult buildProgram(const Upload& u,const ShaderLayout& spec){
         if(u.magic==ProgramMagic){CHECK(loadGeometry(u));}
-        for(u32 i=0;i<spec.count;i++)CHECK(textures[i].init(dev,memoryTypes,u,i,geometry));
-        if(spec.count){CHECK(textures[0].descriptors(textures,spec));}
+        for(u32 i=0;i<spec.count;i++){
+            if(spec.slots[i].input)textures[i].dev=dev;
+            else CHECK(textures[i].init(dev,memoryTypes,u,i,geometry));
+        }
+        if(spec.count){CHECK(textures[0].descriptors(textures,spec,view));}
         return makePipeline(&u);
     }
     VkResult makePipeline(const Upload* u=nullptr){
@@ -294,6 +302,15 @@ struct Renderer : PipelineState {
         for(u32 j=0;j<MaxPrograms;j++)for(auto& t:slot(j).textures)t.transfer(cmd);
         for(u32 i=0;i<b.count;i++){
             auto& op=b.ops[i]; auto d=op.data;
+            if((op.code==Draw||op.code==DrawArrays||op.code==DrawIndexed)&&
+               active->geometry.samples&&(!active->geometry.images[0].w||
+               (active->geometry.samples==2&&!active->geometry.images[1].w))){
+                VkMemoryBarrier dependency{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                dependency.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                dependency.dstAccessMask=VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
+                vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_DEPENDENCY_BY_REGION_BIT,1,&dependency,0,nullptr,0,nullptr);
+            }
             switch(op.code){
             case Begin:{
                 VkClearValue clear{};

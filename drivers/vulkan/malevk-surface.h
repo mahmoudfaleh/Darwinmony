@@ -123,11 +123,21 @@ struct TextureSource {
     const u8* base{};
     u32 pitch{};
     Guest::Image* image{};
+    // Limited-range BT.601 for OHOS NV12 buffers without color metadata.
+    static u8 channel(int v){return v<0?0:v>65280?255:u8((v+128)>>8);}
     void pack(u8* dst,u32 w,u32 h)const{
         for(u32 y=0;y<h;y++){
             auto row=base+(y*image->h/h)*pitch;
             for(u32 x=0;x<w;x++,dst+=4){
-                auto p=row+(x*image->w/w)*image->bpp();
+                u32 sx=x*image->w/w;
+                if(image->nv12){
+                    auto uv=base+(((image->h+1)&~1u)+(y*image->h/h)/2)*pitch+(sx&~1u);
+                    int l=298*(int(row[sx])-16),u=int(uv[0])-128,v=int(uv[1])-128;
+                    dst[0]=channel(l+409*v);dst[1]=channel(l-100*u-208*v);
+                    dst[2]=channel(l+516*u);dst[3]=255;
+                    continue;
+                }
+                auto p=row+sx*image->bpp();
                 if(image->format==VK_FORMAT_R8_UNORM){
                     dst[0]=p[0];dst[1]=dst[2]=0;dst[3]=255;
                 }else if(image->format==VK_FORMAT_B8G8R8A8_UNORM){
@@ -146,7 +156,7 @@ struct DrawState {
     VkRect2D clip;
     u8 *vertex,*indices;
     u32 vertexBytes,indexSize,count;
-    VkResult sendProgram(int socket,u32 slot)const{
+    VkResult sendProgram(int socket,u32 slot,VkImage target)const{
         auto p=program;
         auto geo=p->geo;
         if(geo.components)geo.vertices=vertexBytes;
@@ -158,6 +168,11 @@ struct DrawState {
             auto set=sets[i];
             if(!set||!set->allocated||memcmp(&set->layout,&layout,sizeof layout))return VK_ERROR_FEATURE_NOT_PRESENT;
             for(u32 j=0;j<layout.count;j++){
+                if(layout.types[j]==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT){
+                    if(geo.samples>=2||set->images[j]!=target)return VK_ERROR_FEATURE_NOT_PRESENT;
+                    geo.images[geo.samples++]={i,layout.bindings[j],0,0};
+                    continue;
+                }
                 auto image=guest(p->device)->image(set->images[j]);
                 if(!image||geo.samples>=2)return VK_ERROR_FEATURE_NOT_PRESENT;
                 auto& src=sources[geo.samples];
@@ -184,6 +199,7 @@ struct DrawState {
         ptr+=geo.vertices+geo.indices;
         for(u32 i=0;i<geo.samples;i++){
             auto n=geo.images[i].w*geo.images[i].h*4;
+            if(!n)continue;
             sources[i].pack(ptr,geo.images[i].w,geo.images[i].h);ptr+=n;
         }
         auto bytes=packet->bytes();
@@ -209,7 +225,7 @@ struct Target {
         auto r=session.open(fd);
         if(r){trace("error: renderer connection or buffer import");return r;}
         for(u32 i=0;i<count;i++){
-            r=draws[i].sendProgram(session.s,i);
+            r=draws[i].sendProgram(session.s,i,VkImage(this));
             if(r){trace("error: shader or geometry upload");return r;}
         }
         r=rec.submit(session.s);

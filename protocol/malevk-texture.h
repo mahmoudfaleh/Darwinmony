@@ -10,6 +10,7 @@ constexpr u32 MaxPixels=MaxEdge*MaxEdge;
 constexpr u32 ProgramMagic=0x3354584d;
 struct Geometry {
     u32 topology,cull,front,mask,blend,components,stride,offset,vertices,indices;
+    // A zero-by-zero record references input attachment zero, with no inline pixels.
     struct Sample {u32 set,binding,w,h;};
     u32 samples;
     Sample images[2];
@@ -22,7 +23,7 @@ struct Geometry {
         if(samples>2)return false;
         for(u32 i=0;i<samples;i++){
             auto s=images[i];
-            if(!s.w||!s.h||s.w>MaxEdge||s.h>MaxEdge||s.set>=4||s.binding>=1024)return false;
+            if((!s.w)!=(!s.h)||s.w>MaxEdge||s.h>MaxEdge||s.set>=4||s.binding>=1024)return false;
         }
         return topology>=1&&topology<=5&&cull<=3&&front<=1&&mask<=15&&blend<=2&&
             vertices<=65536&&indices<=65536&&!(vertices%4)&&!(indices%4)&&

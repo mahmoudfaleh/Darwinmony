@@ -68,7 +68,7 @@ VkResult VKAPI_CALL bindImage(VkDevice d,VkImage handle,VkDeviceMemory mem,VkDev
         auto t=(wsi::Target*)handle;
         if(!t->external||offset||t->fd>=0)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
         for(auto& m:g->imports)if(m.token&&m.token==u64(mem)){
-            if(m.format!=VK_FORMAT_R8G8B8A8_UNORM||(m.dedicated&&m.dedicated!=handle)||t->w!=m.width||t->h!=m.height)
+            if(m.nv12||m.format!=VK_FORMAT_R8G8B8A8_UNORM||(m.dedicated&&m.dedicated!=handle)||t->w!=m.width||t->h!=m.height)
                 return VK_ERROR_INVALID_EXTERNAL_HANDLE;
             t->fd=fcntl(m.fd,F_DUPFD_CLOEXEC,0);
             if(t->fd<0)return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -81,10 +81,10 @@ VkResult VKAPI_CALL bindImage(VkDevice d,VkImage handle,VkDeviceMemory mem,VkDev
         for(auto& m:g->imports)if(m.token&&m.token==u64(mem)){
             if(offset||i->memory||m.mapping||(m.dedicated&&m.dedicated!=handle)||
                m.width!=i->w||m.height!=i->h||m.format!=i->format)return VK_ERROR_INVALID_EXTERNAL_HANDLE;
-            int prot=PROT_READ|((i->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)?PROT_WRITE:0);
+            int prot=PROT_READ|((!m.nv12&&i->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)?PROT_WRITE:0);
             void* data=mmap(nullptr,m.length,prot,MAP_SHARED,m.fd,0);
             if(data==MAP_FAILED)return VK_ERROR_MEMORY_MAP_FAILED;
-            m.mapping=data;m.dedicated=handle;i->memory=m.token;
+            i->nv12=m.nv12;m.mapping=data;m.dedicated=handle;i->memory=m.token;
             return VK_SUCCESS;
         }
         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
