@@ -93,6 +93,7 @@ struct Renderer : PipelineState {
     }
     VkPhysicalDeviceMemoryProperties memoryTypes{};
     VkInstance instance{};
+    VkPhysicalDevice gpu{};
     VkDevice dev{};
     VkQueue queue{};
     u32 family=0,w=0,h=0;
@@ -129,7 +130,7 @@ struct Renderer : PipelineState {
         VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
         ci.pApplicationInfo=&app;
         CHECK(vkCreateInstance(&ci,nullptr,&instance));
-        VkPhysicalDevice devices[8],gpu{};
+        VkPhysicalDevice devices[8];
         u32 n=8;
         CHECK(vkEnumeratePhysicalDevices(instance,&n,devices));
         for(u32 i=0;i<n;i++){
@@ -274,7 +275,7 @@ struct Renderer : PipelineState {
             stages[i]={VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,
                 i?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT,shaders[i],"main"};
         }
-        VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(PushData)};
+        VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,128};
         VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         if(u){lc.setLayoutCount=textures[0].setCount;lc.pSetLayouts=textures[0].layouts;}
         lc.pushConstantRangeCount=1; lc.pPushConstantRanges=&range;
@@ -283,8 +284,12 @@ struct Renderer : PipelineState {
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology=geometry.topology?VkPrimitiveTopology(geometry.topology):VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkVertexInputBindingDescription binding{0,geometry.stride,VK_VERTEX_INPUT_RATE_VERTEX};
-        VkVertexInputAttributeDescription attr{0,0,geometry.components==2?VK_FORMAT_R32G32_SFLOAT:
-            geometry.components==3?VK_FORMAT_R32G32B32_SFLOAT:VK_FORMAT_R32G32B32A32_SFLOAT,geometry.offset};
+        VkVertexInputAttributeDescription attr{0,0,VkFormat(geometry.vertexFormat),geometry.offset};
+        if(geometry.components){
+            VkFormatProperties props{};
+            vkGetPhysicalDeviceFormatProperties(gpu,attr.format,&props);
+            if(!(props.bufferFeatures&VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT))return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        }
         if(geometry.components){
             vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=1;
             vi.pVertexBindingDescriptions=&binding;vi.pVertexAttributeDescriptions=&attr;
@@ -373,6 +378,8 @@ struct Renderer : PipelineState {
                 VkRect2D r{{int(d[0]),int(d[1])},{d[2],d[3]}};
                 vkCmdSetScissor(cmd,0,1,&r);break;
             }
+            case ProgramPushHigh:vkCmdPushConstants(cmd,active->layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,64,64,d);break;
+            case ProgramPush:
             case Push:vkCmdPushConstants(cmd,active->layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,64,d);break;
             case DrawIndexed:vkCmdDrawIndexed(cmd,d[0],d[1],d[2],int32_t(d[4]),d[3]);break;
             case DrawArrays:case Draw:vkCmdDraw(cmd,d[0],d[1],d[2],d[3]);break;

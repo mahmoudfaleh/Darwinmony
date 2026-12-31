@@ -3,17 +3,40 @@
 #include <string.h>
 
 namespace malevk {
-constexpr u32 TextureMagic=0x3154584d, DualMagic=0x3254584d, MaxEdge=128, MaxShaderWords=4096;
+constexpr u32 TextureMagic=0x3154584d, DualMagic=0x3254584d, MaxEdge=128, MaxShaderWords=8192;
 constexpr u32 MaxPixels=MaxEdge*MaxEdge;
 // Program records carry shaders followed by one interleaved vertex stream
 // and indices normalized to uint32. All sizes below are in bytes.
-constexpr u32 ProgramMagic=0x3454584d;
-constexpr u32 MaxBlocks=8,MaxBindings=MaxBlocks+2;
+constexpr u32 ProgramMagic=0x3554584d;
+constexpr u32 MaxBlocks=16,MaxBindings=MaxBlocks+2;
 constexpr u32 UniformBytes=16384,StorageBytes=65536;
+// Core VkFormat groups. The type code matches SPIR-V float/sint/uint
+// reflection. Normalized, scaled and half formats feed float inputs.
+struct VertexType {u32 bytes,alignment,kind;};
+inline VertexType vertexType(u32 f){
+    u32 count=0,bytes=0,type=10,align=1;
+    if((f>=9&&f<=50)||(f>=70&&f<=97)){
+        u32 base=f>=70?70:9,mode=(f-base)%7;
+        if(mode==6&&base==9)return {}; // sRGB
+        count=(f-base)/7+1;if(count>3)count=count==4&&base==9?3:4;
+        align=base==70?2:1;bytes=count*align;
+        if(mode==4)type=30;
+        if(mode==5)type=20;
+    }else if(f>=98&&f<=109){
+        count=(f-98)/3+1;align=4;bytes=count*4;
+        type=(f-98)%3==0?30:(f-98)%3==1?20:10;
+    }else if(f>=51&&f<=69&&f!=57){
+        count=bytes=align=4;
+        u32 mode=f<57?f-51:(f-58)%6;
+        if(mode==4)type=30;
+        if(mode==5)type=20;
+    }else return {};
+    return {bytes,align,type+(count==1?0:count)};
+}
 struct Geometry {
-    u32 topology,cull,front,mask,blend,components,stride,offset,vertices,indices;
+    u32 topology,cull,front,mask,blend,components,stride,offset,vertices,indices,vertexFormat;
     // A zero-by-zero record references input attachment zero, with no inline pixels.
-    struct Sample {u32 set,binding,w,h;};
+    struct Sample {u32 set,binding,w,h,sampler;};
     u32 samples;
     Sample images[2];
     // Read-only buffer snapshots follow the sampled image payload.
@@ -41,12 +64,13 @@ struct Geometry {
         }
         for(u32 i=0;i<samples;i++){
             auto s=images[i];
-            if((!s.w)!=(!s.h)||s.w>MaxEdge||s.h>MaxEdge||s.set>=4||s.binding>=1024)return false;
+            if(s.sampler>=384||(!s.w)!=(!s.h)||s.w>MaxEdge||s.h>MaxEdge||s.set>=4||s.binding>=1024)return false;
         }
+        auto vt=vertexType(vertexFormat);
         return topology>=1&&topology<=5&&cull<=3&&front<=1&&mask<=15&&blend<=2&&
             vertices<=65536&&indices<=65536&&!(vertices%4)&&!(indices%4)&&
-            (components?(components>=2&&components<=4&&stride<=2048&&stride%4==0&&
-              offset<=stride&&offset%4==0&&components*4<=stride-offset):!vertices);
+            (components?(vt.bytes&&components==vt.kind&&stride<=2048&&stride%vt.alignment==0&&
+              offset<=stride&&offset%vt.alignment==0&&vt.bytes<=stride-offset):!vertices&&!vertexFormat);
     }
 };
 struct Upload {

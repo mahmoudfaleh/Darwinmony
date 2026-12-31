@@ -7,7 +7,7 @@ namespace wsi {
 static void trace(const char* event,const char* detail=""){
 #ifdef MALEVK_GUEST_LOG
     static u32 lines;
-    if(__atomic_fetch_add(&lines,1,__ATOMIC_RELAXED)>=96)return;
+    if(__atomic_fetch_add(&lines,1,__ATOMIC_RELAXED)>=192)return;
     int fd=open("/dev/msh/malemony.log",O_WRONLY|O_APPEND|O_CREAT|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0600);
     if(fd<0)return;
     struct stat st;
@@ -156,11 +156,44 @@ struct DrawState {
     VkRect2D clip;
     u8 *vertex,*indices;
     u32 vertexBytes,indexSize,count;
-    VkResult sendProgram(int socket,u32 slot,VkImage target)const{
+    // Use the recorded draw ranges, not the capacity of an entire upload
+    // arena. Indices are read at submission after any queued copies.
+    bool ranges(const Batch& batch,u32 slot,Geometry& geo)const{
+        u32 active=0,vertices=0,indicesUsed=0;
+        if(batch.count>MaxOps)return false;
+        for(u32 i=0;i<batch.count;i++){
+            auto& op=batch.ops[i];auto d=op.data;
+            if(op.code==Bind)active=d[0];
+            if(active!=slot+1)continue;
+            if(op.code==DrawArrays){
+                if(d[2]>0x7fffffffu||d[0]>0x7fffffffu-d[2])return false;
+                if(vertices<d[2]+d[0])vertices=d[2]+d[0];
+            }else if(op.code==DrawIndexed){
+                if(!indices||!indexSize||d[2]>count||d[0]>count-d[2]||d[2]+d[0]>16384)return false;
+                if(indicesUsed<d[2]+d[0])indicesUsed=d[2]+d[0];
+                for(u32 j=0;j<d[0];j++){
+                    u32 raw=0;memcpy(&raw,indices+(d[2]+j)*indexSize,indexSize);
+                    long long at=(long long)raw+int32_t(d[4]);
+                    if(at<0||at>=0x7fffffff)return false;
+                    if(vertices<=at)vertices=u32(at)+1;
+                }
+            }
+        }
+        if(geo.components){
+            u64 size=u64(vertices)*geo.stride;
+            if(!size||size>vertexBytes||size>65536)return false;
+            geo.vertices=(u32(size)+3)&~3u;
+        }
+        geo.indices=indicesUsed*4;
+        return true;
+    }
+    VkResult sendProgram(int socket,u32 slot,VkImage target,const Batch& batch)const{
         auto p=program;
         auto geo=p->geo;
-        if(geo.components)geo.vertices=vertexBytes;
-        if(indexed)geo.indices=count*4;
+        if(!ranges(batch,slot,geo)){
+            trace("error: unsupported draw range");
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
         TextureSource sources[2]{};
         const u8* blocks[MaxBlocks]{};
         for(u32 i=0;i<p->layout.count;i++){
@@ -197,10 +230,21 @@ struct DrawState {
                 src.image=image;src.base=guest(p->device)->pixels(image,src.pitch);
                 if(!src.base)return VK_ERROR_FEATURE_NOT_PRESENT;
                 geo.images[geo.samples++]={i,layout.bindings[j],
-                    image->w>MaxEdge?MaxEdge:image->w,image->h>MaxEdge?MaxEdge:image->h};
+                    image->w>MaxEdge?MaxEdge:image->w,image->h>MaxEdge?MaxEdge:image->h,set->samplers[j]};
             }
         }
-        if(!geo.valid()||sizeof(geo)+geo.vertices+geo.indices+geo.imageBytes()+geo.blockBytes()>2*MaxPixels*4)return VK_ERROR_FEATURE_NOT_PRESENT;
+        if(!geo.valid())return VK_ERROR_FEATURE_NOT_PRESENT;
+        auto fixed=sizeof(geo)+geo.vertices+geo.indices+geo.blockBytes();
+        // Leave room for metadata when both sampled images reach the edge limit.
+        while(fixed+geo.imageBytes()>2*MaxPixels*4){
+            bool reduced=false;
+            for(u32 i=0;i<geo.samples;i++){
+                auto& im=geo.images[i];
+                if(im.w>1){im.w=(im.w+1)/2;reduced=true;}
+                if(im.h>1){im.h=(im.h+1)/2;reduced=true;}
+            }
+            if(!reduced){trace("error: program packet too large");return VK_ERROR_FEATURE_NOT_PRESENT;}
+        }
         auto packet=(Upload*)malloc(sizeof(Upload));
         if(!packet)return VK_ERROR_OUT_OF_HOST_MEMORY;
         packet->magic=ProgramMagic;packet->width=sizeof(geo)+geo.vertices+geo.indices+geo.imageBytes()+geo.blockBytes();packet->height=slot;
@@ -208,8 +252,11 @@ struct DrawState {
         memcpy(packet->data,p->code,p->vs+p->fs);
         auto ptr=(u8*)packet->data+p->vs+p->fs;
         memcpy(ptr,&geo,sizeof geo);ptr+=sizeof geo;
-        if(geo.vertices)memcpy(ptr,vertex,geo.vertices);
-        if(indexed)for(u32 i=0;i<count;i++){
+        if(geo.vertices){
+            memset(ptr+geo.vertices-4,0,4);
+            memcpy(ptr,vertex,geo.vertices<vertexBytes?geo.vertices:vertexBytes);
+        }
+        for(u32 i=0;i<geo.indices/4;i++){
             u32 value=0;
             memcpy(&value,indices+i*indexSize,indexSize);
             memcpy(ptr+geo.vertices+i*4,&value,4);
@@ -247,7 +294,7 @@ struct Target {
         auto r=session.open(fd);
         if(r){trace("error: renderer connection or buffer import");return r;}
         for(u32 i=0;i<count;i++){
-            r=draws[i].sendProgram(session.s,i,VkImage(this));
+            r=draws[i].sendProgram(session.s,i,VkImage(this),rec.b);
             if(r){trace("error: shader or geometry upload");return r;}
         }
         r=rec.submit(session.s);

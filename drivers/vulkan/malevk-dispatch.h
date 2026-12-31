@@ -26,7 +26,7 @@ struct Context {
     void* loaderDispatch=nullptr;
     struct Queue { void* dispatch; Context* owner; } queue{nullptr,this};
     Recorder recorder;
-    u32 constants[16]{};
+    u32 constants[32]{};
     int socket=-1;
     u32 w=0,h=0;
     enum State { Idle, Recording, Inside, Closed, Executable } state=Idle;
@@ -72,7 +72,7 @@ struct Context {
             x.recorder.bad=true;return;
         }
         memcpy(x.constants+offset/4,data,size);
-        x.recorder.emit(Push,x.constants,sizeof x.constants);
+        x.recorder.emit(Push,x.constants,sizeof(PushData));
     }
     static void VKAPI_CALL draw(VkCommandBuffer c,u32 n,u32 instances,u32 first,u32 base){
         auto& x=from(c);

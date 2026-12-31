@@ -45,7 +45,7 @@ object Journal {
                 val bytes = ByteArray(minOf(graphics.length(), 262144L).toInt())
                 input.readFully(bytes)
                 bytes.toString(Charsets.UTF_8).lineSequence()
-                    .filter { it.startsWith("Malemony ") }.take(2048).joinToString("\n").byteInputStream() }
+                    .filter { it.startsWith("Malemony ") }.toList().takeLast(2048).joinToString("\n").byteInputStream() }
         }
         val t = File.createTempFile("log", null, c.cacheDir); try { android(t); put("now/app.log") { t.inputStream() }
             if (up) { Store.process(c, d.id, "hilog -x").let { p -> t.outputStream().use { o -> val w = Thread { try { p.inputStream.copyTo(o) } catch (e: IOException) { } }; w.start(); if (!p.waitFor(20, TimeUnit.SECONDS)) p.destroyForcibly(); w.join(1000) } }; put("now/hilog.txt") { t.inputStream() } } } finally { t.delete() }

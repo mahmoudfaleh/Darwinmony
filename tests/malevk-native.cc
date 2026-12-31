@@ -3,6 +3,7 @@
 #define VK_USE_PLATFORM_OHOS
 #include "link.h"
 #include <cassert>
+#include <initializer_list>
 #include <thread>
 static int endpoint;
 static int localConnect(){return dup(endpoint);}
@@ -54,6 +55,9 @@ int main(){
     assert(limits.maxPerSetDescriptors==MaxBindings+TableLimit-1&&limits.maxMemoryAllocationSize==BlockBytes);
     assert(props2.properties.limits.maxVertexOutputComponents==64);
     assert(props2.properties.limits.maxFragmentInputComponents==64);
+    assert(props2.properties.limits.maxUniformBufferRange==UniformBytes);
+    assert(props2.properties.limits.maxStorageBufferRange==StorageBytes);
+    assert(props2.properties.limits.maxPushConstantsSize==128);
     VkDescriptorSetLayoutSupport supportInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT};
     VkDescriptorSetLayoutBinding one{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT};
     VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,1,&one};
@@ -69,6 +73,16 @@ int main(){
         discovery::memory(phys,&mem);
         assert(mem.memoryHeaps[0].flags&VK_MEMORY_HEAP_DEVICE_LOCAL_BIT);
         assert(mem.memoryHeaps[0].size==HeapBytes);
+        assert((mem.memoryTypes[0].propertyFlags&10)==10);
+        VkBufferCreateInfo copyInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        copyInfo.size=215296;copyInfo.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VkBuffer copyBuffer25{};
+        assert(!createBuffer(created,&copyInfo,nullptr,&copyBuffer25));
+        VkMemoryAllocateInfo readbackInfo{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,215296,0};
+        VkDeviceMemory readbackMemory{};
+        assert(!allocate(created,&readbackInfo,nullptr,&readbackMemory));
+        assert(!bindMemory(created,copyBuffer25,readbackMemory,0));
+        destroyBuffer(created,copyBuffer25,nullptr);drop(created,readbackMemory,nullptr);
         VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,BlockBytes+1,0};
         VkDeviceMemory blocks[HeapSlots]{};
         assert(allocate(created,&alloc,nullptr,blocks)==VK_ERROR_OUT_OF_DEVICE_MEMORY);
@@ -96,6 +110,38 @@ int main(){
     Guest guestDevice;
     assert((void*)&guestDevice==(void*)&guestDevice.context.loaderDispatch);
     VkDevice d=VkDevice(&guestDevice);
+    // Match recorded sizes using valid synthetic modules, without guest code.
+    for(u32 length:{21692u,23376u}){
+        u32 code[MaxShaderWords]{};
+        u32 words=sizeof(meshVertex)/4;
+        assert(meshVertex[words-2]==0x100fd&&meshVertex[words-1]==0x10038);
+        memcpy(code,meshVertex,sizeof(meshVertex)-8);
+        for(u32 i=words-2;i<length/4-2;i++)code[i]=0x10000; // OpNop
+        memcpy(code+length/4-2,meshVertex+words-2,8);
+        VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        moduleInfo.pCode=code;moduleInfo.codeSize=length;
+        VkShaderModule module{};
+        assert(!shader(d,&moduleInfo,nullptr,&module));
+        ShaderLayout check{};
+        check.components=12;
+        assert(check.stage(code,length/4,false));
+        destroyShader(d,module,nullptr);
+    }
+    VkDescriptorSetLayoutBinding filter[10]{};
+    for(u32 j=0;j<10;j++)filter[j]={j,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,(j==0||j==9)?17u:16u,nullptr};
+    VkDescriptorSetLayoutCreateInfo filterInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,10,filter};
+    VkDescriptorSetLayout filterLayout;
+    assert(!setLayout(d,&filterInfo,nullptr,&filterLayout));
+    VkPushConstantRange extended{17,0,128};
+    VkPipelineLayoutCreateInfo filterPipeline{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,nullptr,0,1,&filterLayout,1,&extended};
+    VkPipelineLayout filterHandle;
+    assert(!wsi::layout(d,&filterPipeline,nullptr,&filterHandle));
+    destroyLayout(d,filterHandle,nullptr);dropSetLayout(d,filterLayout,nullptr);
+    assert(vertexType(VK_FORMAT_R32_UINT).kind==30);
+    assert(vertexType(VK_FORMAT_R16G16_SFLOAT).kind==12);
+    assert(vertexType(VK_FORMAT_R8G8B8A8_UNORM).kind==14);
+    assert(!vertexType(VK_FORMAT_D32_SFLOAT).bytes);
+    puts("V24 shader lengths, ten uniform bindings, 128 byte push range and cached readback passed");
     testSemaphore(d);
     VkQueue q=VkQueue(&guestDevice.context.queue);
     testTimeline(d,q);
@@ -260,6 +306,9 @@ int main(){
     assert(!view(d,&vi,nullptr,&di.imageView));
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.addressModeU=si.addressModeV=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    si.magFilter=si.minFilter=VK_FILTER_LINEAR;
+    si.addressModeU=VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    si.addressModeV=VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
     assert(!sampler(d,&si,nullptr,&di.sampler));
     di.imageLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,7,0,1,binding.descriptorType,&di};

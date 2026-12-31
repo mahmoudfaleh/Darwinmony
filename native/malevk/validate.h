@@ -77,7 +77,7 @@ struct ShaderLayout {
                 break;
             case 72:
                 if(p[3]==24&&p[2]<32)ids[p[1]].readOnly|=1u<<p[2];
-                if(p[3]==35 && p[2]<16 && p[4]<64)ids[p[1]].offset[p[2]]=p[4]+1;
+                if(p[3]==35 && p[2]<16 && p[4]<128)ids[p[1]].offset[p[2]]=p[4]+1;
                 break;
             case 73:case 74:case 75:ok=false;break;
             case 21:case 22:
@@ -96,7 +96,7 @@ struct ShaderLayout {
             case 28:{
                 auto& a=ids[p[1]];
                 u32 len=ids[p[3]].constant,sz=ids[p[2]].size;
-                if(len&&len<=16&&sz&&a.stride>=sz&&a.stride<=64)a.size=(len-1)*a.stride+sz;
+                if(len&&len<=16&&sz&&a.stride>=sz&&a.stride<=128)a.size=(len-1)*a.stride+sz;
                 break;
             }
             case 30:{ // Struct extent from declared member offsets
@@ -106,7 +106,7 @@ struct ShaderLayout {
                 if(n>18)break;
                 for(u32 j=2;j<n;j++){
                     u32 offset=s.offset[j-2],sz=ids[p[j]].size;
-                    if(!offset||!sz||offset-1+sz>64){extent=0;break;}
+                    if(!offset||!sz||offset-1+sz>128){extent=0;break;}
                     if(extent<offset-1+sz)extent=offset-1+sz;
                 }
                 s.size=extent;
@@ -143,11 +143,11 @@ struct ShaderLayout {
                     if(fragment && p[3]==3){ok=!loc&&type.kind==14;color=ok;}
                     else if(fragment)ok=varyings[loc]==type.kind;
                     else if(p[3]==3)varyings[loc]=type.kind;
-                    else ok=!loc&&components&&type.kind==10+components;
+                    else ok=!loc&&components&&type.kind==components;
                     break;
                 }
                 case 6:case 7:break;
-                case 9:ok=type.size && type.size<=64;break;
+                case 9:ok=type.size && type.size<=128;break;
                 default:ok=false;
                 }
                 break;

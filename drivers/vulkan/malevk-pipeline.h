@@ -27,18 +27,14 @@ static VkResult layout(VkDevice,const VkPipelineLayoutCreateInfo* ci,const VkAll
     if(!ci||!out||cb||ci->pNext||ci->flags||ci->setLayoutCount>4)return VK_ERROR_FEATURE_NOT_PRESENT;
     for(u32 i=0;i<ci->pushConstantRangeCount;i++){
         auto r=ci->pPushConstantRanges[i];
-        if(r.offset>=64||r.size>64-r.offset||r.stageFlags&~17u)return VK_ERROR_FEATURE_NOT_PRESENT;
+        if(r.offset>=128||r.size>128-r.offset||r.stageFlags&~17u)return VK_ERROR_FEATURE_NOT_PRESENT;
     }
     Layout l{};
     l.count=ci->setLayoutCount;
-    u32 total=0,blocks=0;
     for(u32 i=0;i<l.count;i++){
         if(!ci->pSetLayouts[i])return VK_ERROR_FEATURE_NOT_PRESENT;
         l.sets[i]=*(SetLayout*)ci->pSetLayouts[i];
-        total+=l.sets[i].count-(l.sets[i].tableSize?1:0);
-        for(u32 j=0;j<l.sets[i].count;j++)blocks+=blockType(l.sets[i].types[j]);
     }
-    if(total-blocks>2||blocks>MaxBlocks)return VK_ERROR_FEATURE_NOT_PRESENT;
     *out=VkPipelineLayout(new Layout(l));
     return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
 }
@@ -71,8 +67,8 @@ static VkResult build(Guest* g,const VkGraphicsPipelineCreateInfo& ci,Program& p
         if(v->vertexBindingDescriptionCount!=1||v->vertexAttributeDescriptionCount!=1)return VK_ERROR_FEATURE_NOT_PRESENT;
         auto attr=*v->pVertexAttributeDescriptions;auto binding=*v->pVertexBindingDescriptions;
         if(attr.location||attr.binding||binding.binding||binding.inputRate)return VK_ERROR_FEATURE_NOT_PRESENT;
-        geo.components=attr.format==VK_FORMAT_R32G32_SFLOAT?2:attr.format==VK_FORMAT_R32G32B32_SFLOAT?3:
-                       attr.format==VK_FORMAT_R32G32B32A32_SFLOAT?4:0;
+        geo.vertexFormat=u32(attr.format);
+        geo.components=vertexType(geo.vertexFormat).kind;
         if(!geo.components)return VK_ERROR_FORMAT_NOT_SUPPORTED;
         geo.stride=binding.stride;geo.offset=attr.offset;
     }
@@ -111,8 +107,11 @@ static VkResult pipelines(VkDevice d,VkPipelineCache cache,u32 n,const VkGraphic
             static u32 rejected;
             if(__atomic_fetch_add(&rejected,1,__ATOMIC_RELAXED)<5){
                 auto& c=ci[i];auto v=c.pVertexInputState;char detail[96];
-                snprintf(detail,sizeof detail,"flags%u_stages%u_attrs%u_bindings%u_topology%u_dynamic%u",
-                    c.flags,c.stageCount,v?v->vertexAttributeDescriptionCount:0,v?v->vertexBindingDescriptionCount:0,
+                auto a=v&&v->vertexAttributeDescriptionCount?v->pVertexAttributeDescriptions:nullptr;
+                snprintf(detail,sizeof detail,"err%u_flags%u_attrs%u_fmt%u_loc%u_stride%u_top%u_dyn%u",
+                    unsigned(-int(r)),c.flags,v?v->vertexAttributeDescriptionCount:0,
+                    a?unsigned(a->format):0,a?a->location:0,
+                    v&&v->vertexBindingDescriptionCount?v->pVertexBindingDescriptions[0].stride:0,
                     c.pInputAssemblyState?unsigned(c.pInputAssemblyState->topology):0,
                     c.pDynamicState?c.pDynamicState->dynamicStateCount:0);
                 trace("unsupported pipeline",detail);
@@ -160,7 +159,7 @@ static void bindIndices(VkCommandBuffer cmd,VkBuffer buffer,VkDeviceSize off,VkI
 static void constants(VkCommandBuffer cmd,VkPipelineLayout layout,VkShaderStageFlags flags,u32 off,u32 bytes,const void* data){
     auto& x=Context::from(cmd);
     if(x.socket>=0)return Context::push(cmd,layout,flags,off,bytes,data);
-    if(!flags||(flags&~17u)||off%4||bytes%4||off>=64||bytes>64-off){x.recorder.bad=true;return;}
+    if(!flags||(flags&~17u)||off%4||bytes%4||off>=128||bytes>128-off){x.recorder.bad=true;return;}
     memcpy(x.constants+off/4,data,bytes);
 }
 static void viewport(VkCommandBuffer cmd,u32 first,u32 n,const VkViewport* v){
@@ -198,7 +197,8 @@ static void record(VkCommandBuffer cmd,u32 count,u32 instances,u32 first,u32 bas
     if((p->dynamicView&&!s.hasView)||(p->dynamicClip&&!s.hasClip)){rec.bad=true;return;}
     rec.viewport(p->dynamicView?s.view:p->view);
     rec.scissor(p->dynamicClip?s.clip:p->clip);
-    rec.emit(Push,x.constants,64);
+    rec.emit(ProgramPush,x.constants,64);
+    rec.emit(ProgramPushHigh,x.constants+16,64);
     u32 args[]={count,instances,first,base,u32(vertexOffset)};
     rec.emit(indexed?DrawIndexed:DrawArrays,args,sizeof args);
 }

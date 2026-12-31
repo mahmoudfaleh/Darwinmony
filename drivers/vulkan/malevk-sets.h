@@ -21,11 +21,13 @@ struct Set {
     SetLayout layout;
     VkImage images[MaxBindings]{};
     VkDescriptorBufferInfo buffers[MaxBindings]{};
+    u32 samplers[MaxBindings]{};
+    u32* tableSamplers=nullptr;
     VkImage* table=nullptr;
     u32 length=0;
     bool allocated=false;
     u32 slots()const{return layout.count+length-(layout.tableSize?1:0);}
-    void reset(){free(table);*this={};}
+    void reset(){free(tableSamplers);free(table);*this={};}
 };
 struct DescriptorPool {
     u32 limit,capacity,used;
@@ -137,7 +139,11 @@ static VkResult allocateSets(VkDevice,const VkDescriptorSetAllocateInfo* ci,VkDe
         while(p->sets[j].allocated)j++;
         auto& s=p->sets[j];s.allocated=true;s.layout=*(SetLayout*)ci->pSetLayouts[i];
         s.length=lengths[i];
-        if(s.length&&!(s.table=(VkImage*)calloc(s.length,sizeof(VkImage)))){
+        if(s.length){
+            s.table=(VkImage*)calloc(s.length,sizeof(VkImage));
+            s.tableSamplers=(u32*)calloc(s.length,sizeof(u32));
+        }
+        if(s.length&&(!s.table||!s.tableSamplers)){
             s.reset();
             for(u32 k=0;k<i;k++){((Set*)out[k])->reset();out[k]=VK_NULL_HANDLE;}
             return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -157,13 +163,16 @@ static VkResult freeSets(VkDevice,VkDescriptorPool handle,u32 n,const VkDescript
     return VK_SUCCESS;
 }
 static VkResult sampler(VkDevice,const VkSamplerCreateInfo* ci,const VkAllocationCallbacks* cb,VkSampler* out){
-    if(cb||ci->pNext||ci->flags||ci->magFilter||ci->minFilter||ci->compareEnable||
-       ci->anisotropyEnable||ci->unnormalizedCoordinates||
-       ci->addressModeU!=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE||
-       ci->addressModeV!=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)return VK_ERROR_FEATURE_NOT_PRESENT;
-    *out=VkSampler(new u32(1));return *out?VK_SUCCESS:VK_ERROR_OUT_OF_HOST_MEMORY;
+    if(!ci||!out||cb||ci->pNext||ci->flags||u32(ci->magFilter)>1||u32(ci->minFilter)>1||
+       ci->compareEnable||ci->anisotropyEnable||ci->unnormalizedCoordinates||
+       u32(ci->addressModeU)>3||u32(ci->addressModeV)>3||u32(ci->mipmapMode)>1||
+       u32(ci->borderColor)>5)return VK_ERROR_FEATURE_NOT_PRESENT;
+    // Immutable token. Only mip zero exists in the inline transport.
+    u32 mode=u32(ci->magFilter)|(u32(ci->minFilter)<<1)|(u32(ci->addressModeU)<<2)|
+             (u32(ci->addressModeV)<<4)|(u32(ci->mipmapMode)<<6)|(u32(ci->borderColor)/2<<7);
+    *out=VkSampler(u64(mode)+1);return VK_SUCCESS;
 }
-static void dropSampler(VkDevice,VkSampler s,const VkAllocationCallbacks*){delete (u32*)s;}
+static void dropSampler(VkDevice,VkSampler s,const VkAllocationCallbacks*){}
 static void updateSets(VkDevice d,u32 n,const VkWriteDescriptorSet* writes,u32 copies,const VkCopyDescriptorSet* copy){
     for(u32 i=0;i<n;i++){
         auto& w=writes[i];auto set=(Set*)w.dstSet;
@@ -174,6 +183,7 @@ static void updateSets(VkDevice d,u32 n,const VkWriteDescriptorSet* writes,u32 c
                w.dstArrayElement>=set->length||w.descriptorCount>set->length-w.dstArrayElement)continue;
             for(u32 k=0;k<w.descriptorCount;k++){
                 auto& info=w.pImageInfo[k];
+                set->tableSamplers[w.dstArrayElement+k]=info.sampler?u32(u64(info.sampler)-1):0;
                 set->table[w.dstArrayElement+k]=info.sampler?VkImage(info.imageView):VK_NULL_HANDLE;
             }
             continue;
@@ -187,6 +197,8 @@ static void updateSets(VkDevice d,u32 n,const VkWriteDescriptorSet* writes,u32 c
         set->images[j]=VK_NULL_HANDLE;
         if(w.descriptorType!=set->layout.types[j]||w.descriptorCount!=1||
            w.dstArrayElement||!w.pImageInfo||(w.descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER&&!w.pImageInfo->sampler))continue;
+        if(w.descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+            set->samplers[j]=u32(u64(w.pImageInfo->sampler)-1);
         auto h=VkImage(w.pImageInfo->imageView);
         if(w.descriptorType==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT||guest(d)->image(h))set->images[j]=h;
     }
@@ -200,6 +212,8 @@ static void updateSets(VkDevice d,u32 n,const VkWriteDescriptorSet* writes,u32 c
             u32 an=src?a->length:1,bn=dst?b->length:1;
             if(c.srcArrayElement>=an||c.dstArrayElement>=bn||c.descriptorCount>an-c.srcArrayElement||
                c.descriptorCount>bn-c.dstArrayElement)continue;
+            memmove((dst?b->tableSamplers:&b->samplers[y])+c.dstArrayElement,
+                    (src?a->tableSamplers:&a->samplers[x])+c.srcArrayElement,c.descriptorCount*sizeof(u32));
             memmove((dst?b->table:&b->images[y])+c.dstArrayElement,
                     (src?a->table:&a->images[x])+c.srcArrayElement,c.descriptorCount*sizeof(VkImage));
             continue;

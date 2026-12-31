@@ -232,9 +232,36 @@ static VkResult createConversion(VkDevice,const VkSamplerYcbcrConversionCreateIn
 static void destroyConversion(VkDevice,VkSamplerYcbcrConversion,const VkAllocationCallbacks*){}
 static VkResult VKAPI_CALL deviceIdle(VkDevice){return VK_SUCCESS;}
 static VkResult VKAPI_CALL queueIdle(VkQueue){return VK_SUCCESS;}
+// One record per failing device entry point and result class. Keep probes
+// separate from real calls, and never record user data or object handles.
+template<class T,T fn,int id> struct CheckedCall {
+    static T get(const char*){return fn;}
+};
+template<class... A,VkResult (*fn)(A...),int id>
+struct CheckedCall<VkResult (*)(A...),fn,id> {
+    static inline const char* label=nullptr;
+    static VkResult call(A... args){
+        VkResult r=fn(args...);
+        if(r<0){
+            static u32 seen;
+            u32 code=u32(-int(r));
+            u32 bit=1u<<(code<31?code:31);
+            if(!(__atomic_fetch_or(&seen,bit,__ATOMIC_RELAXED)&bit)){
+                char detail[96];
+                snprintf(detail,sizeof detail,"%s_error%u",__atomic_load_n(&label,__ATOMIC_ACQUIRE),code);
+                wsi::trace("device failure",detail);
+            }
+        }
+        return r;
+    }
+    static auto get(const char* n){
+        __atomic_store_n(&label,n,__ATOMIC_RELEASE);
+        return call;
+    }
+};
 EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d,const char* name){
     if(!d||!name)return nullptr;
-#define ENTRY(n,fn) if(!strcmp(name,#n)){PFN_##n typed=fn;return (PFN_vkVoidFunction)typed;}
+#define ENTRY(n,fn) if(!strcmp(name,#n)){PFN_##n typed=CheckedCall<PFN_##n,fn,__LINE__>::get(#n);return (PFN_vkVoidFunction)typed;}
     ENTRY(vkGetDeviceProcAddr,vkGetDeviceProcAddr)
     ENTRY(vkDestroyDevice,destroyDevice)
     ENTRY(vkGetDeviceQueue,getQueue)

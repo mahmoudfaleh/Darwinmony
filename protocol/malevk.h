@@ -5,7 +5,7 @@
 // One complete primary command buffer per SOCK_SEQPACKET record.
 // No pointers, native handles or driver-specific structures cross the wire.
 namespace malevk {
-enum Opcode : u32 { Begin=1, Bind, Viewport, Scissor, Push, Draw, End, DrawArrays, DrawIndexed };
+enum Opcode : u32 { Begin=1, Bind, Viewport, Scissor, Push, Draw, End, DrawArrays, DrawIndexed, ProgramPush, ProgramPushHigh };
 constexpr u32 MaxPrograms=8;
 constexpr u32 Magic=0x314b564d, MaxOps=128;
 struct Op { u32 code; u32 data[16]; };
@@ -31,6 +31,8 @@ inline bool valid(const Batch& b,u32 bytes,u32 w,u32 h){
         case Viewport: case Scissor:
             if(!d[2] || !d[3] || d[0]>=w || d[1]>=h || d[2]>w-d[0] || d[3]>h-d[1])return false;
             state|=op.code==Viewport?2:4; break;
+        case ProgramPush: if(!(state&1))return false;state|=8;break;
+        case ProgramPushHigh: if(!i||b.ops[i-1].code!=ProgramPush)return false;break;
         case Push: state|=8; break;
         case Draw: if(state!=15 || d[0]!=3 || d[1]!=1 || d[2] || d[3])return false; break;
         case DrawArrays: case DrawIndexed:

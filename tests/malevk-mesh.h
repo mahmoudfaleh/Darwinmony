@@ -75,7 +75,7 @@ struct MeshTest {
         if(sample){lc.setLayoutCount=1;lc.pSetLayouts=&sample;}
         assert(!callCreatePipelineLayout(d,&lc,nullptr,&layout));
         VkVertexInputBindingDescription binding{0,8,VK_VERTEX_INPUT_RATE_VERTEX};
-        VkVertexInputAttributeDescription attr{0,0,VK_FORMAT_R32G32_SFLOAT,0};
+        VkVertexInputAttributeDescription attr{0,0,blocks?VK_FORMAT_R16G16_SFLOAT:VK_FORMAT_R32G32_SFLOAT,0};
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,nullptr,0,1,&binding,1,&attr};
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
@@ -97,9 +97,9 @@ struct MeshTest {
         assert(!callCreateGraphicsPipelines(d,nullptr,1,&ci,nullptr,&pipeline));
         for(auto module:modules)callDestroyShaderModule(d,module,nullptr);
         VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bc.size=64;bc.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        bc.size=blocks?215296:64;bc.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
         assert(!callCreateBuffer(d,&bc,nullptr,&buffer));
-        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,64,0};
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,bc.size,0};
         assert(!callAllocateMemory(d,&ai,nullptr,&memory));
         assert(!callBindBufferMemory(d,buffer,memory,0));
         void* bytes;
@@ -107,7 +107,11 @@ struct MeshTest {
         uint16_t indices[]={7,0,1,2,3};
         float vertices[]={0,0,-1,-1,1,-1,-1,1,1,1};
         memcpy(bytes,indices,sizeof indices);
-        memcpy((uint8_t*)bytes+16,vertices,sizeof vertices);
+        if(blocks){
+            uint16_t half[20]{};
+            for(int i=0;i<10;i++)half[4*(i/2)+i%2]=vertices[i]<0?0xbc00:vertices[i]>0?0x3c00:0;
+            memcpy((uint8_t*)bytes+16,half,sizeof half);
+        }else memcpy((uint8_t*)bytes+16,vertices,sizeof vertices);
         callUnmapMemory(d,memory);
     }
     void draw(VkCommandBuffer cmd,bool sampled=false){

@@ -44,7 +44,7 @@ static void VKAPI_CALL properties(VkPhysicalDevice handle,VkPhysicalDeviceProper
     out->limits.maxImageDimension2D=16384;
     out->limits.maxFramebufferWidth=16384;out->limits.maxFramebufferHeight=16384;
     out->limits.maxMemoryAllocationCount=HeapSlots;
-    out->limits.maxPushConstantsSize=sizeof(malevk::PushData);
+    out->limits.maxPushConstantsSize=128;
     out->limits.maxPerStageDescriptorSamplers=2;
     out->limits.maxBoundDescriptorSets=4;
     auto& l=out->limits;
@@ -67,7 +67,7 @@ static void VKAPI_CALL properties(VkPhysicalDevice handle,VkPhysicalDeviceProper
     l.minUniformBufferOffsetAlignment=l.minStorageBufferOffsetAlignment=16;
     l.minTexelBufferOffsetAlignment=16;
     l.optimalBufferCopyOffsetAlignment=l.optimalBufferCopyRowPitchAlignment=4;
-    l.maxUniformBufferRange=65536;l.maxStorageBufferRange=BlockBytes;
+    l.maxSamplerAllocationCount=4096;
     l.bufferImageGranularity=1;
 }
 static void VKAPI_CALL queues(VkPhysicalDevice,u32* n,VkQueueFamilyProperties* out){
@@ -77,16 +77,15 @@ static void VKAPI_CALL queues(VkPhysicalDevice,u32* n,VkQueueFamilyProperties* o
 }
 static void VKAPI_CALL memory(VkPhysicalDevice,VkPhysicalDeviceMemoryProperties* p){
     *p={};p->memoryTypeCount=p->memoryHeapCount=1;
-    p->memoryTypes[0]={VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT|VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,0};
+    p->memoryTypes[0]={VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT|VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT|VK_MEMORY_PROPERTY_HOST_CACHED_BIT,0};
     p->memoryHeaps[0]={HeapBytes,VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
 }
 static void VKAPI_CALL features(VkPhysicalDevice,VkPhysicalDeviceFeatures* p){*p={};}
 static void VKAPI_CALL formats(VkPhysicalDevice,VkFormat format,VkFormatProperties* p){
     *p={};
-    if(format==VK_FORMAT_R32G32_SFLOAT||format==VK_FORMAT_R32G32B32_SFLOAT||
-       format==VK_FORMAT_R32G32B32A32_SFLOAT)p->bufferFeatures=VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
+    if(malevk::vertexType(format).bytes)p->bufferFeatures=VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
     if(wsi::storageFormat(format)){
-        p->linearTilingFeatures=VK_FORMAT_FEATURE_TRANSFER_SRC_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        p->linearTilingFeatures=VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT|VK_FORMAT_FEATURE_TRANSFER_SRC_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
         p->optimalTilingFeatures=p->linearTilingFeatures|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
     }
 }

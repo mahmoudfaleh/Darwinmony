@@ -1,6 +1,7 @@
 // The Android side of the display: gives HarmonyOS memory that Android's compositor can show, and hands the finished pictures to it (SurfaceControl), so nothing
 // is copied between render_service and the screen. Built without the NDK: the few functions of the public libraries are declared here.
 #include "disp.h"
+#include "guest-vsync.h"
 #include "rotation.h"
 #include "vib.h"
 #include "sen.h"
@@ -114,7 +115,24 @@ static void refit(){ Tx*t=ASurfaceTransaction_create(); ASurfaceTransaction_setC
   }
   ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t); }
 static bool unseen; // while HarmonyOS starts it is told to draw, slowly, though no surface is there: without the beat its start stands still at the first picture
-static void beat(u64 t,void*c){ AChoreographer_postFrameCallback64(c,beat,c); u64 d=t-beat_at; if(d>4000000&&d<45000000)__atomic_store_n(&beat_len,d,__ATOMIC_RELAXED); __atomic_store_n(&beat_at,t,__ATOMIC_RELAXED); static u32 turn; u32 per=(u32)((1000000000+beat_len/2)/beat_len),slow=visible?(u32)pace:30,every=slow&&per>slow?per/slow:1; if((visible||unseen)&&++turn%every==0)tell(D_VSYNC,t); }
+static void beat(u64 t,void*c){
+  AChoreographer_postFrameCallback64(c,beat,c);
+  u64 d=t-beat_at;
+  if(d>4000000&&d<45000000)__atomic_store_n(&beat_len,d,__ATOMIC_RELAXED);
+  __atomic_store_n(&beat_at,t,__ATOMIC_RELAXED);
+  static GuestVsync guest;
+  if(!visible&&!unseen){guest.last=0;return;}
+  u32 per=(u32)((1000000000+beat_len/2)/beat_len);
+  u32 limit=visible?(u32)pace:30;
+  if(per>120){
+    if(u64 pulse=guest.pulse(t,limit&&limit<120?limit:120))tell(D_VSYNC,pulse);
+    return;
+  }
+  guest.last=t;
+  static u32 turn;
+  u32 every=limit&&per>limit?per/limit:1;
+  if(++turn%every==0)tell(D_VSYNC,t);
+}
 // Hardly any work, but the picture waits for it: like Android's own display threads (nice -8)
 static void quick(){ syscall(140,0,0,-8); }
 static void*beats(void*){ quick(); ALooper_prepare(0); void*c=AChoreographer_getInstance(); AChoreographer_postFrameCallback64(c,beat,c); for(;;)ALooper_pollOnce(-1,nullptr,nullptr,nullptr); return nullptr; }
@@ -279,6 +297,7 @@ J int Java_moe_n4tsu_ash_Main_displayFlags(void*,void*){
 }
 J long Java_moe_n4tsu_ash_Main_pulse(void*,void*){ return (long)__atomic_load_n(&pulse,__ATOMIC_RELAXED); }
 J void Java_moe_n4tsu_ash_Main_surface(void*env,void*,void*surface,int w,int h,int hz,int dpi,int panelW,int panelH,int rotation){
+  hz=GuestVsync::rate(hz);
   sl.lock();
   Win*n=(surface&&w>0&&h>0&&panelW>0&&panelH>0)?ANativeWindow_fromSurface(env,surface):nullptr;
   if(n&&n==cur_win&&root){

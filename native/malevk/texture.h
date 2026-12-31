@@ -72,6 +72,14 @@ struct Texture {
         CHECK(vkCreateImageView(dev,&vi,nullptr,&view));
         VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         si.addressModeU=si.addressModeV=si.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        if(u.magic==ProgramMagic){
+            u32 mode=geo.images[index].sampler;
+            si.magFilter=VkFilter(mode&1);si.minFilter=VkFilter((mode>>1)&1);
+            si.addressModeU=VkSamplerAddressMode((mode>>2)&3);
+            si.addressModeV=VkSamplerAddressMode((mode>>4)&3);
+            si.mipmapMode=VkSamplerMipmapMode((mode>>6)&1);
+            si.borderColor=VkBorderColor((mode>>7)*2);
+        }
         CHECK(vkCreateSampler(dev,&si,nullptr,&sampler));
         pending=true;
         return VK_SUCCESS;
