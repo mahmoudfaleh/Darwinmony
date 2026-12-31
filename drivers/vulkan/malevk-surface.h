@@ -110,6 +110,46 @@ struct Program {
     Layout layout;
     Geometry geo;
     u32 vs,fs;
+    u32 used[4]{};
+    // Direct SPIR-V decorations precede global variables. The host still validates
+    // both complete modules and checks the types of every transmitted resource.
+    bool descriptors(const Slot& module,u32 stage){
+        static_assert(MaxBindings<=32);
+        auto words=module.size/4;
+        auto spv=(const u32*)module.data;
+        if(!spv||module.size%4||words<5||words>MaxShaderWords||spv[0]!=0x07230203||
+           !spv[3]||spv[3]>4096)return false;
+        struct Decoration {unsigned short set,binding;};
+        Decoration ids[4096]{};
+        for(u32 i=5;i<words;){
+            auto op=spv+i;
+            u32 n=op[0]>>16,kind=op[0]&65535;
+            if(!n||n>words-i)return false;
+            if(kind==71){ // OpDecorate
+                if(n<3||op[1]>=spv[3])return false;
+                auto& id=ids[op[1]];
+                if(op[2]==34){
+                    if(n!=4||op[3]>=4)return false;
+                    id.set=op[3]+1;
+                }else if(op[2]==33){
+                    if(n!=4||op[3]>=1024)return false;
+                    id.binding=op[3]+1;
+                }
+            }else if(kind==59){ // OpVariable
+                if(n<4||op[2]>=spv[3])return false;
+                if(op[3]==0||op[3]==2||op[3]==12){
+                    auto id=ids[op[2]];
+                    if(!id.set||id.set>layout.count||!id.binding)return false;
+                    auto& set=layout.sets[id.set-1];
+                    int j=set.find(id.binding-1);
+                    if(j<0||!(set.stages[j]&stage))return false;
+                    used[id.set-1]|=1u<<j;
+                }
+            }
+            i+=n;
+        }
+        return true;
+    }
     u8 code[8*MaxShaderWords];
     VkViewport view;
     VkRect2D clip;
@@ -198,17 +238,19 @@ struct DrawState {
         const u8* blocks[MaxBlocks]{};
         for(u32 i=0;i<p->layout.count;i++){
             auto& layout=p->layout.sets[i];
-            if(!layout.count)continue;
+            if(!p->used[i])continue;
             auto set=sets[i];
-            if(!set||!set->allocated||memcmp(&set->layout,&layout,sizeof layout))return VK_ERROR_FEATURE_NOT_PRESENT;
+            if(!set||!set->allocated||!layout.matches(set->layout))return VK_ERROR_FEATURE_NOT_PRESENT;
             for(u32 j=0;j<layout.count;j++){
-                // An unused table must not consume either inline texture slot.
-                // Host reflection still rejects an unrepresented array access.
-                if(layout.tableSize&&layout.bindings[j]==layout.tableBinding)continue;
+                if(!(p->used[i]&(1u<<j)))continue;
+                if(layout.tableSize&&layout.bindings[j]==layout.tableBinding){
+                    trace("error: shader requires unsupported sampler array");
+                    return VK_ERROR_FEATURE_NOT_PRESENT;
+                }
                 if(blockType(layout.types[j])){
                     auto& info=set->buffers[j];
                     auto b=(Buffer*)info.buffer;
-                    if(!b)continue; // Host reflection rejects a missing shader resource.
+                    if(!b)return VK_ERROR_FEATURE_NOT_PRESENT;
                     bool storage=layout.types[j]==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                     if(!b->data||!(b->usage&(storage?VK_BUFFER_USAGE_STORAGE_BUFFER_BIT:VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT))||
                        info.offset>=b->size||info.offset%16||geo.blocks>=MaxBlocks)return VK_ERROR_FEATURE_NOT_PRESENT;

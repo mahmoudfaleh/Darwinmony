@@ -90,6 +90,32 @@ struct Command {
     u32 count=0;
     Target* target=nullptr;
     Command* next=nullptr;
+    // One renderer transaction per pass. Keep descriptor references live until submit.
+    struct Pass {
+        Recorder recorder;
+        DrawState draws[MaxPrograms];
+        u32 count;
+        Target* target;
+        Pass* next;
+    };
+    Pass *first=nullptr,*last=nullptr;
+    u32 saved=0;
+    void discard(){
+        while(first){auto p=first;first=p->next;delete p;}
+        last=nullptr;saved=0;
+    }
+    ~Command(){discard();}
+    bool savePass(){
+        if(saved>=63||ctx.recorder.end()!=VK_SUCCESS)return false;
+        auto p=new Pass{};
+        if(!p)return false;
+        p->recorder=ctx.recorder;p->count=count;p->target=target;
+        for(u32 i=0;i<count;i++)p->draws[i]=draws[i];
+        if(last)last->next=p;else first=p;
+        last=p;++saved;count=0;
+        ctx.state=Context::Recording;
+        return true;
+    }
 };
 #include "malevk-transfer.h"
 #include "malevk-pipeline.h"
@@ -131,7 +157,7 @@ static VkResult commands(VkDevice d,const VkCommandBufferAllocateInfo* ci,VkComm
 }
 static VkResult resetCommand(VkCommandBuffer handle,VkCommandBufferResetFlags){
     auto c=(Command*)handle;
-    c->target=nullptr;c->ctx.state=Context::Idle;return VK_SUCCESS;
+    c->discard();c->target=nullptr;c->ctx.state=Context::Idle;return VK_SUCCESS;
 }
 static VkResult resetPool(VkDevice,VkCommandPool handle,VkCommandPoolResetFlags){
     for(auto c=((Pool*)handle)->first;c;c=c->next)resetCommand(VkCommandBuffer(c),0);
@@ -191,6 +217,9 @@ static void beginPass(VkCommandBuffer handle,const VkRenderPassBeginInfo* info,V
     auto c=(Command*)handle;
     auto& x=c->ctx;
     if(!info||!info->framebuffer||!info->renderPass){x.recorder.bad=true;trace("error: invalid render target");return;}
+    if(x.state==Context::Closed&&!c->savePass()){
+        x.recorder.bad=true;trace("error: cannot save preceding render pass");return;
+    }
     c->target=(Target*)info->framebuffer;
     x.w=c->target->w;x.h=c->target->h;
     auto ci=*info;ci.framebuffer=VkFramebuffer(&x);ci.renderPass=VkRenderPass(&x);
@@ -212,6 +241,10 @@ static VkResult submit(VkQueue queue,u32 n,const VkSubmitInfo* batches,VkFence f
             auto c=(Command*)b.pCommandBuffers[i];
             if(!c||c->ctx.state!=Context::Executable)return VK_ERROR_FEATURE_NOT_PRESENT;
             for(u32 k=0;k<c->transferCount;k++)c->transfers[k].run();
+            for(auto p=c->first;p;p=p->next){
+                auto result=p->target->render(p->recorder,p->draws,p->count);
+                if(result)return result;
+            }
             if(!c->target)continue;
             auto r=c->target->render(c->ctx.recorder,c->draws,c->count);
             if(r)return r;

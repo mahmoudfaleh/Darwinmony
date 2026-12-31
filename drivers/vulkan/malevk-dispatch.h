@@ -44,9 +44,14 @@ struct Context {
         if(x.state!=Recording || x.recorder.bad || !p || p->pNext || p->sType!=VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO ||
            p->renderPass!=VkRenderPass(&x) || p->framebuffer!=VkFramebuffer(&x) ||
            p->clearValueCount!=1 || !p->pClearValues || mode!=VK_SUBPASS_CONTENTS_INLINE ||
-           p->renderArea.offset.x || p->renderArea.offset.y || p->renderArea.extent.width!=x.w ||
-           p->renderArea.extent.height!=x.h){x.recorder.bad=true;return;}
+           !validArea(p->renderArea.offset.x,p->renderArea.offset.y,p->renderArea.extent.width,
+                      p->renderArea.extent.height,x.w,x.h)){x.recorder.bad=true;return;}
         x.recorder.begin(x.w,x.h,p->pClearValues->color);
+        const auto& area=p->renderArea;
+        if(area.extent.width!=x.w||area.extent.height!=x.h){
+            auto d=x.recorder.b.ops[0].data;
+            d[5]=area.offset.x;d[6]=area.offset.y;d[7]=area.extent.width;d[8]=area.extent.height;
+        }
         x.state=Inside;
     }
     static void VKAPI_CALL bind(VkCommandBuffer c,VkPipelineBindPoint point,VkPipeline pipeline){

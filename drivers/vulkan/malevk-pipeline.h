@@ -89,6 +89,8 @@ static VkResult build(Guest* g,const VkGraphicsPipelineCreateInfo& ci,Program& p
         stages[s.stage==VK_SHADER_STAGE_FRAGMENT_BIT]=g->find(g->modules,u64(s.module));
     }
     if(!stages[0]||!stages[1])return VK_ERROR_FEATURE_NOT_PRESENT;
+    if(!p.descriptors(*stages[0],VK_SHADER_STAGE_VERTEX_BIT)||
+       !p.descriptors(*stages[1],VK_SHADER_STAGE_FRAGMENT_BIT))return VK_ERROR_FEATURE_NOT_PRESENT;
     p.vs=stages[0]->size;p.fs=stages[1]->size;
     memcpy(p.code,stages[0]->data,p.vs);
     memcpy(p.code+p.vs,stages[1]->data,p.fs);
@@ -125,7 +127,7 @@ static VkResult pipelines(VkDevice d,VkPipelineCache cache,u32 n,const VkGraphic
 }
 static void destroyPipeline(VkDevice,VkPipeline p,const VkAllocationCallbacks*){delete (Program*)p;}
 static VkResult begin(VkCommandBuffer cmd,const VkCommandBufferBeginInfo* ci){
-    if(Context::from(cmd).socket<0){auto c=(Command*)cmd;c->state={};c->count=c->transferCount=0;c->target=nullptr;}
+    if(Context::from(cmd).socket<0){auto c=(Command*)cmd;c->discard();c->state={};c->count=c->transferCount=0;c->target=nullptr;}
     return Context::begin(cmd,ci);
 }
 static void bindSets(VkCommandBuffer cmd,VkPipelineBindPoint point,VkPipelineLayout layout,u32 first,

@@ -271,3 +271,22 @@ the texture table still require host renderer support. The native test
 covers the logged layout, allocation limits, writes at 510 and 511,
 copies, recycling, reset and a variable count. A passing layout test
 does not establish that the firmware renderer completed a frame.
+
+### Malemony V26 display fixes
+
+The guest records up to 64 successive single-subpass render passes per
+primary command buffer. Submission imports each target in order and waits
+for the host reply before moving to the next pass. Transfers still have to
+precede rendering. Partial clears preserve pixels outside the render area.
+The guest clips oversized scissors to the framebuffer and the host clips
+them to the active area, including empty intersections.
+
+Shader declarations select the resources to upload. A shared layout can
+now include unused sets and unwritten sampler slots. The host still
+validates the SPIR-V and descriptor types. Sampling a descriptor array
+remains unsupported and produces a specific runtime log message.
+
+The native regression test submits two passes over separate sockets and
+checks pixels inside and outside a partial clear after a LOAD pass.
+It uses a mock OHOS window and software Vulkan. The hardware compositor
+and the firmware boot still require a MatePad test.

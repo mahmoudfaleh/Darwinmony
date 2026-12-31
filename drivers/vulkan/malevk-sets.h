@@ -11,6 +11,13 @@ struct SetLayout {
     bool variable=false;
     u32 slots()const{return count+(tableSize?tableSize-1:0);}
     u32 count=0,bindings[MaxBindings]{},stages[MaxBindings]{},types[MaxBindings]{};
+    bool matches(const SetLayout& other)const{
+        if(count!=other.count||tableSize!=other.tableSize||tableBinding!=other.tableBinding||
+           variable!=other.variable)return false;
+        for(u32 i=0;i<count;i++)
+            if(bindings[i]!=other.bindings[i]||types[i]!=other.types[i]||stages[i]!=other.stages[i])return false;
+        return true;
+    }
     int find(u32 key)const{
         for(u32 i=0;i<count;i++)if(bindings[i]==key)return int(i);
         return -1;

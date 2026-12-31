@@ -33,6 +33,12 @@ struct Recorder {
     }
     void scissor(const VkRect2D& r){
         u32 data[]={u32(r.offset.x),u32(r.offset.y),r.extent.width,r.extent.height};
+        if(r.offset.x<0||r.offset.y<0){bad=true;return;}
+        for(u32 i=0;i<2;i++){
+            u32 limit=i?b.height:b.width;
+            if(data[i]>limit)data[i]=limit;
+            if(data[i+2]>limit-data[i])data[i+2]=limit-data[i];
+        }
         emit(Scissor,data,16);
     }
     void push(const PushData& p){ emit(Push,&p,sizeof p); }

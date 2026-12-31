@@ -2,7 +2,7 @@
 #include "disp.h"
 #include <string.h>
 
-// One complete primary command buffer per SOCK_SEQPACKET record.
+// One complete render pass per SOCK_SEQPACKET record.
 // No pointers, native handles or driver-specific structures cross the wire.
 namespace malevk {
 enum Opcode : u32 { Begin=1, Bind, Viewport, Scissor, Push, Draw, End, DrawArrays, DrawIndexed, ProgramPush, ProgramPushHigh };
@@ -17,6 +17,9 @@ struct Batch {
 static_assert(sizeof(Op)==68 && sizeof(Batch)==16+68*MaxOps);
 struct PushData { float pos[3][4], color[4]; };
 static_assert(sizeof(PushData)==64);
+inline bool validArea(u32 x,u32 y,u32 width,u32 height,u32 w,u32 h){
+    return x<w&&y<h&&width&&height&&width<=w-x&&height<=h-y;
+}
 inline bool valid(const Batch& b,u32 bytes,u32 w,u32 h){
     if(bytes<16 || b.magic!=Magic || !w || !h || w>16384 || h>16384 ||
        b.width!=w || b.height!=h || b.count<2 || b.count>MaxOps ||
@@ -26,11 +29,17 @@ inline bool valid(const Batch& b,u32 bytes,u32 w,u32 h){
         const Op& op=b.ops[i];
         auto d=op.data;
         switch(op.code){
-        case Begin: if(i||d[4]>1)return false; break;
+        case Begin:
+            if(i||d[4]>1)return false;
+            if((d[5]|d[6]|d[7]|d[8])&&!validArea(d[5],d[6],d[7],d[8],w,h))return false;
+            break;
         case Bind: if(!d[0]||d[0]>MaxPrograms)return false; state|=1; break;
-        case Viewport: case Scissor:
-            if(!d[2] || !d[3] || d[0]>=w || d[1]>=h || d[2]>w-d[0] || d[3]>h-d[1])return false;
-            state|=op.code==Viewport?2:4; break;
+        case Viewport:
+            if(!validArea(d[0],d[1],d[2],d[3],w,h))return false;
+            state|=2;break;
+        case Scissor:
+            if(d[0]>w||d[1]>h||d[2]>w-d[0]||d[3]>h-d[1])return false;
+            state|=4;break;
         case ProgramPush: if(!(state&1))return false;state|=8;break;
         case ProgramPushHigh: if(!i||b.ops[i-1].code!=ProgramPush)return false;break;
         case Push: state|=8; break;

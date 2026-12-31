@@ -6,7 +6,8 @@
 #include <initializer_list>
 #include <thread>
 static int endpoint;
-static int localConnect(){return dup(endpoint);}
+static int connections[2],pending=0;
+static int localConnect(){return pending?connections[--pending]:dup(endpoint);}
 #define d_connect localConnect
 #define vkGetDeviceProcAddr guestGetDeviceProcAddr
 #include "../drivers/vulkan/malevk-guest.cc"
@@ -421,10 +422,12 @@ int main(){
     invalidBlock.buffers[0].bytes=16;
     invalidBlock.buffers[1]=invalidBlock.buffers[0];invalidBlock.blocks=2;
     assert(!invalidBlock.valid());
+    binds[3]={3,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
     assert(!setLayout(d,&blocksInfo,nullptr,&blockLayout));
-    VkDescriptorPoolSize caps23[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,6},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1}};
+    VkDescriptorPoolSize caps23[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,5},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},
+                                   {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}};
     VkDescriptorPoolCreateInfo pool23{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,nullptr,
-        VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,1,2,caps23};
+        VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,1,3,caps23};
     VkDescriptorPool blockPool;
     assert(!descriptorPool(d,&pool23,nullptr,&blockPool));
     VkDescriptorSetAllocateInfo getBlocks{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,nullptr,blockPool,1,&blockLayout};
@@ -567,6 +570,51 @@ int main(){
     auto center=(u8*)saved+readback.offset+readback.rowPitch*64+128*4;
     assert(!memcmp(center-64*4,"\0\xff\0\xff",4)&&!memcmp(center+64*4,"\0\0\xff\xff",4));
     vkUnmapMemory(host.dev,host.mem);
+    assert(!wsi::begin(cb,&beginInfo));
+    VkClearValue clearRed{};clearRed.color.float32[0]=clearRed.color.float32[3]=1;
+    auto damage=preserveInfo;
+    damage.renderPass=VkRenderPass(1);damage.clearValueCount=1;damage.pClearValues=&clearRed;
+    damage.renderArea={{48,48},{32,32}};
+    beginPass(cb,&damage,VK_SUBPASS_CONTENTS_INLINE);
+    again.ctx.recorder.scissor({{0,0},{~0u,~0u}});
+    again.ctx.recorder.scissor({{300,200},{1,1}});
+    Context::endPass(cb);
+    beginPass(cb,&preserveInfo,VK_SUBPASS_CONTENTS_INLINE);
+    Context::endPass(cb);
+    assert(!endCommand(cb)&&again.saved==1);
+    auto& partial=again.first->recorder.b;
+    assert(partial.ops[1].data[2]==256&&partial.ops[2].data[2]==0);
+    auto malformed=partial;malformed.ops[0].data[7]=~0u;
+    assert(!valid(malformed,malformed.bytes(),256,128));
+    // Each pass opens its own renderer session. Return the client sockets
+    // directly so Session's destructor sends EOF before the next import.
+    int peers[2];
+    for(int i=0;i<2;i++){
+        int pair[2];assert(!socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair));
+        connections[1-i]=pair[0];peers[i]=pair[1];
+    }
+    pending=2;
+    std::thread ordered([&]{
+        for(int peer:peers){
+            DMsg msg{};int fd=-1;
+            assert(d_recv(peer,msg,&fd)&&msg.type==D_MALEMONY_GPU&&fd>=0);
+            close(fd);
+            int ok=0;assert(send(peer,&ok,4,0)==4);
+            serve(peer,host);close(peer);
+        }
+    });
+    VkSubmitInfo multi{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    multi.commandBufferCount=1;multi.pCommandBuffers=&cb;
+    assert(!submit(q,1,&multi,nullptr)&&!pending);
+    ordered.join();
+    assert(!vkMapMemory(host.dev,host.mem,0,VK_WHOLE_SIZE,0,&saved));
+    assert(!vkInvalidateMappedMemoryRanges(host.dev,1,&savedRange));
+    center=(u8*)saved+readback.offset+readback.rowPitch*64+128*4;
+    assert(!memcmp(center-64*4,"\xff\0\0\xff",4));
+    assert(!memcmp(center-81*4,"\0\xff\0\xff",4)&&!memcmp(center+64*4,"\0\0\xff\xff",4));
+    vkUnmapMemory(host.dev,host.mem);
+    assert(!resetCommand(cb,0)&&!again.first&&!again.last&&!again.saved);
+    puts("Partial clear, clipped scissors, second LOAD pass and command reset passed");
     destroyPass(d,preserve,nullptr);
     destroyImage(d,sampleImage,nullptr);drop(d,sampleMemory,nullptr);close(src.fd);
     puts("Padded imported BGRA, R8 storage, LOAD replay and repeated release passed");

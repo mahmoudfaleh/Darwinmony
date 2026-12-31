@@ -100,7 +100,7 @@ struct Renderer : PipelineState {
     VkImage image{};
     VkDeviceMemory mem{};
     VkImageView view{};
-    VkRenderPass pass{},loadPass{};
+    VkRenderPass pass{},loadPass{},partialPass{};
     VkFramebuffer fb{};
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
@@ -113,6 +113,7 @@ struct Renderer : PipelineState {
             for(u32 i=0;i<MaxPrograms;i++)slot(i).releasePipeline(dev);
 
             vkDestroyFramebuffer(dev,fb,nullptr);
+            vkDestroyRenderPass(dev,partialPass,nullptr);
             vkDestroyRenderPass(dev,loadPass,nullptr);
             vkDestroyRenderPass(dev,pass,nullptr);
             vkDestroyImageView(dev,view,nullptr);
@@ -222,7 +223,10 @@ struct Renderer : PipelineState {
         rp.dependencyCount=1;rp.pDependencies=&feedback;
         rp.attachmentCount=rp.subpassCount=1; rp.pAttachments=&att; rp.pSubpasses=&sub;
         CHECK(vkCreateRenderPass(dev,&rp,nullptr,&pass));
-        att.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;att.initialLayout=VK_IMAGE_LAYOUT_GENERAL;
+        // Partial clears must preserve the preceding contents outside renderArea.
+        att.initialLayout=VK_IMAGE_LAYOUT_GENERAL;
+        CHECK(vkCreateRenderPass(dev,&rp,nullptr,&partialPass));
+        att.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
         CHECK(vkCreateRenderPass(dev,&rp,nullptr,&loadPass));
         VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,nullptr,0,pass,1,&view,w,h,1};
         CHECK(vkCreateFramebuffer(dev,&fi,nullptr,&fb));
@@ -331,6 +335,7 @@ struct Renderer : PipelineState {
         CHECK(vkResetCommandPool(dev,pool,0));
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         CHECK(vkBeginCommandBuffer(cmd,&begin));
+        VkRect2D area{{0,0},{w,h}};
         for(u32 j=0;j<MaxPrograms;j++)for(auto& t:slot(j).textures)t.transfer(cmd);
         for(u32 i=0;i<b.count;i++){
             auto& op=b.ops[i]; auto d=op.data;
@@ -349,7 +354,7 @@ struct Renderer : PipelineState {
                 memcpy(&clear,d,16);
                 VkRenderPassBeginInfo r{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
 #ifdef __ANDROID__
-                if(d[4]){
+                if(d[4]||d[7]){
                     VkImageMemoryBarrier acquire{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
                     acquire.oldLayout=acquire.newLayout=VK_IMAGE_LAYOUT_GENERAL;
                     acquire.srcQueueFamilyIndex=VK_QUEUE_FAMILY_FOREIGN_EXT;acquire.dstQueueFamilyIndex=family;
@@ -359,7 +364,8 @@ struct Renderer : PipelineState {
                         0,0,nullptr,0,nullptr,1,&acquire);
                 }
 #endif
-                r.renderPass=d[4]?loadPass:pass; r.framebuffer=fb; r.renderArea.extent={w,h};
+                if(d[7])area={{int(d[5]),int(d[6])},{d[7],d[8]}};
+                r.renderPass=d[4]?loadPass:(d[7]?partialPass:pass); r.framebuffer=fb; r.renderArea=area;
                 r.clearValueCount=1; r.pClearValues=&clear;
                 vkCmdBeginRenderPass(cmd,&r,VK_SUBPASS_CONTENTS_INLINE); break;
             }
@@ -375,7 +381,12 @@ struct Renderer : PipelineState {
                 vkCmdSetViewport(cmd,0,1,&vp);break;
             }
             case Scissor:{
-                VkRect2D r{{int(d[0]),int(d[1])},{d[2],d[3]}};
+                auto clip=[](u32 v,u32 lo,u32 size){return v<lo?lo:(v>lo+size?lo+size:v);};
+                auto x=clip(d[0],area.offset.x,area.extent.width);
+                auto y=clip(d[1],area.offset.y,area.extent.height);
+                auto right=clip(d[0]+d[2],area.offset.x,area.extent.width);
+                auto bottom=clip(d[1]+d[3],area.offset.y,area.extent.height);
+                VkRect2D r{{int(x),int(y)},{right-x,bottom-y}};
                 vkCmdSetScissor(cmd,0,1,&r);break;
             }
             case ProgramPushHigh:vkCmdPushConstants(cmd,active->layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,64,64,d);break;

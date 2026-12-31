@@ -72,7 +72,9 @@ struct MeshTest {
             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,modules[1],"main"}};
         VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT,0,16};
         VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,nullptr,0,0,nullptr,1,&range};
-        if(sample){lc.setLayoutCount=1;lc.pSetLayouts=&sample;}
+        // The block shaders never access set 1. Leave it unbound.
+        VkDescriptorSetLayout layouts[]={sample,sample};
+        if(sample){lc.setLayoutCount=blocks?2:1;lc.pSetLayouts=layouts;}
         assert(!callCreatePipelineLayout(d,&lc,nullptr,&layout));
         VkVertexInputBindingDescription binding{0,8,VK_VERTEX_INPUT_RATE_VERTEX};
         VkVertexInputAttributeDescription attr{0,0,blocks?VK_FORMAT_R16G16_SFLOAT:VK_FORMAT_R32G32_SFLOAT,0};
